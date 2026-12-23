@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>กล้องวัดแผล</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0f172a; color: #fff; font: 16px/1.5 "Sarabun", "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif; }
+  .hidden { display: none !important; }
+  button { font: inherit; font-weight: 600; min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 1px solid #0284c7; background: #0284c7; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+  #idle { max-width: 420px; margin: 0 auto; padding: 24vh 20px 20px; text-align: center; display: grid; gap: 12px; }
+    #camModal { position: fixed; inset: 0; background: #000; color: #fff; z-index: 47; display: flex; flex-direction: column; }
+    #camModal .c-view { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    #camModal .c-stage { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; background: #1e293b; }
+    #camModal video, #camModal canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    #camModal .c-zoom { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px; }
+    #camModal .c-zoom button { width: 44px; height: 44px; padding: 0; font-size: 24px; line-height: 1; background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.6); color: #fff; }
+    #camModal .c-zoom output { min-width: 44px; text-align: center; font-weight: 700; text-shadow: 0 0 4px #000, 0 0 4px #000; }
+    #camModal .c-panel { padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; width: 100%; max-width: 640px; margin: 0 auto; }
+    #camModal #cMsg { font-size: 14px; line-height: 1.4; color: #fde68a; } #camModal #cMsg.ok { color: #86efac; }
+    #camModal #cSize { font-weight: 700; font-size: 16px; }
+    #camModal .c-turn { display: grid; grid-template-columns: auto 1fr 48px; gap: 8px; align-items: center; margin: 0; font-size: 14px; color: #fff; }
+    #camModal .c-turn input { width: 100%; padding: 0; } #camModal .c-turn output { text-align: right; }
+    #camModal .c-row { display: flex; gap: 6px; } #camModal .c-row button { flex: 1; min-height: 44px; padding: 6px 4px; font-size: 14px; line-height: 1.25; }
+    #camModal .c-row .ghost { color: #fff; border-color: #64748b; background: transparent; } #camModal .c-row .ghost.on { background: #075985; border-color: #38bdf8; }
+    #camModal .c-row #cShoot { flex: 1.6; font-size: 17px; font-weight: 700; }
+  @media (orientation: landscape) and (max-height: 560px) {
+      #camModal { flex-direction: row; } #camModal .c-panel { width: 300px; margin: 0; overflow: auto; align-content: center; }
+    }
+</style>
+</head>
+<body>
+<div id="idle"><p id="idleMsg" role="status"></p><button type="button" id="again" class="hidden">เปิดกล้องอีกครั้ง</button></div>
+<input id="aCamera" type="file" accept="image/*" capture="environment" class="hidden">
+<div id="camModal" class="hidden" role="dialog" aria-modal="true" aria-label="กล้องถ่ายรูปแผล">
+  <div class="c-view" id="cView"><div class="c-stage" id="cStage">
+    <video id="cVideo" playsinline muted autoplay></video>
+    <canvas id="cOver" aria-label="ภาพจากกล้องพร้อมไม้บรรทัดโปร่งแสง"></canvas>
+    <div class="c-zoom"><button type="button" id="cZoomOut" aria-label="ซูมออก">−</button><output id="cZoomText">1.0×</output><button type="button" id="cZoomIn" aria-label="ซูมเข้า">+</button></div>
+  </div></div>
+  <div class="c-panel">
+    <div id="cMsg" role="status"></div>
+    <div id="cSize"></div>
+    <label class="c-turn"><span>หมุนไม้บรรทัด</span><input id="cAngle" type="range" min="-180" max="180" value="0"><output id="cAngleText">0°</output></label>
+    <div class="c-row"><button type="button" class="ghost" id="cSnapL">วางตามแนวยาว</button><button type="button" class="ghost" id="cSnapW">วางตามแนวกว้าง</button></div>
+    <div class="c-row"><button type="button" class="ghost" id="cRuler">ไม้บรรทัด</button><button type="button" class="ghost" id="cWound">เส้นบนแผล</button><button type="button" class="ghost" id="cEdge">สเกลขอบจอ</button></div>
+    <div class="c-row"><button type="button" class="ghost" id="cClose">ปิด</button><button type="button" id="cShoot" disabled>ถ่ายรูป</button><button type="button" class="ghost" id="cNative">ใช้กล้องของเครื่อง</button></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  // v1.1.4: หน้านี้ไม่เก็บและไม่อัปโหลดรูป ส่งกลับให้หน้าต่างแอปที่เปิดหน้านี้เท่านั้น
+  function $(id) { return document.getElementById(id); }
+  function show(n, yes) { n.classList.toggle('hidden', !yes); }
+  var state = {}, appOrigin = '', kind = 'size', photo = null, done = false;
+  // รับคำสั่งเฉพาะจากแอปบน Apps Script (หรือเครื่องทดสอบ เมื่อหน้านี้เองอยู่บนเครื่องทดสอบ)
+  function trusted(o) {
+    return /^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(o) || (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o));
+  }
+  function idle(t, again) { $('idleMsg').textContent = t; show($('again'), !!again); }
+  function setCardPhoto(c, p) { photo = p; }
+  function setDepthPhoto(c, p) { photo = p; }
+  function openMeasure() {
+    idle('กำลังส่งรูปกลับไปที่แอป…', false);
+    window.opener.postMessage({ nit: 'photo', full: photo.full, thumb: photo.thumb }, appOrigin);
+    photo = null;
+  }
+  var RULER_TICK_CM = 0.5;
+  function compressImage(file, max, quality) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('อ่านไฟล์รูปไม่สำเร็จ')); };
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('ไฟล์นี้ไม่ใช่รูปภาพที่รองรับ')); };
+        img.onload = function () {
+          var w = img.naturalWidth, h = img.naturalHeight;
+          var scale = Math.min(1, max / Math.max(w, h));
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+          var ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+
+  var Ruler = (function () {
+    function lab(d, n) {
+      var out = new Float32Array(n * 3), lin = new Float32Array(256), i;
+      for (i = 0; i < 256; i++) { var v = i / 255; lin[i] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+      function f(t) { return t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116; }
+      for (i = 0; i < n; i++) {
+        var r = lin[d[i * 4]], g = lin[d[i * 4 + 1]], b = lin[d[i * 4 + 2]];
+        var fx = f((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047);
+        var fy = f(r * 0.2126 + g * 0.7152 + b * 0.0722);
+        var fz = f((r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883);
+        out[i * 3] = 116 * fy - 16; out[i * 3 + 1] = 500 * (fx - fy); out[i * 3 + 2] = 200 * (fy - fz);
+      }
+      return out;
+    }
+    function integral(mask, W, H) {
+      var S = new Int32Array((W + 1) * (H + 1));
+      for (var y = 0; y < H; y++) {
+        var row = 0;
+        for (var x = 0; x < W; x++) { row += mask[y * W + x]; S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + row; }
+      }
+      return S;
+    }
+    function boxCount(S, W, H, x, y, r) {
+      var x0 = Math.max(0, x - r), y0 = Math.max(0, y - r), x1 = Math.min(W, x + r + 1), y1 = Math.min(H, y + r + 1);
+      return S[y1 * (W + 1) + x1] - S[y0 * (W + 1) + x1] - S[y1 * (W + 1) + x0] + S[y0 * (W + 1) + x0];
+    }
+
+    // คืน { ok, pxPerCm, แนวไม้บรรทัด, ตำแหน่งขีด } หรือ { ok:false, reason }
+    function find(rgba, W, H) {
+      var n = W * H, L = lab(rgba, n), i, x, y;
+      var white = new Uint8Array(n), blue = new Uint8Array(n);
+      for (i = 0; i < n; i++) {
+        var l = L[i * 3], a = L[i * 3 + 1], b = L[i * 3 + 2];
+        if (l > 72 && a * a + b * b < 256) white[i] = 1;
+        if (b < -12 && l < 80 && b < a - 6) blue[i] = 1;
+      }
+      // หมึกต้องอยู่บนกระดาษขาว (ตัดเสื้อสีฟ้า รอยสัก ฯลฯ ออก)
+      var S = integral(white, W, H), pts = [];
+      var rIn = Math.max(3, Math.round(Math.max(W, H) / 250));
+      for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+        i = y * W + x;
+        if (blue[i] && boxCount(S, W, H, x, y, rIn) >= (2 * rIn + 1) * (2 * rIn + 1) * 0.3) pts.push(x, y);
+      }
+      var np = pts.length / 2;
+      if (np < 60) return { ok: false, reason: 'ink' };
+
+      // RANSAC: เส้นที่ผ่านหมึกมากที่สุด = แนวขีดและตัวเลขบนไม้บรรทัด
+      var side = Math.max(W, H), tol = side * 0.014, best = null, seed = 12345;
+      function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
+      for (var it = 0; it < 500; it++) {
+        var p = Math.floor(rnd() * np), q = Math.floor(rnd() * np);
+        var dx = pts[q * 2] - pts[p * 2], dy = pts[q * 2 + 1] - pts[p * 2 + 1], len = Math.hypot(dx, dy);
+        if (len < side * 0.08) continue;
+        var nx = -dy / len, ny = dx / len, c = nx * pts[p * 2] + ny * pts[p * 2 + 1], cnt = 0;
+        for (i = 0; i < np; i += 2) if (Math.abs(nx * pts[i * 2] + ny * pts[i * 2 + 1] - c) < tol) cnt++;
+        if (!best || cnt > best.cnt) best = { cnt: cnt, nx: nx, ny: ny, c: c };
+      }
+      if (!best) return { ok: false, reason: 'line' };
+      var mx = 0, my = 0, m = 0, inl = [];
+      for (i = 0; i < np; i++) {
+        if (Math.abs(best.nx * pts[i * 2] + best.ny * pts[i * 2 + 1] - best.c) < tol * 1.5) { inl.push(pts[i * 2], pts[i * 2 + 1]); mx += pts[i * 2]; my += pts[i * 2 + 1]; m++; }
+      }
+      if (m < 60) return { ok: false, reason: 'few' };
+      mx /= m; my /= m;
+      var sxx = 0, syy = 0, sxy = 0;
+      for (i = 0; i < m; i++) { var ex = inl[i * 2] - mx, ey = inl[i * 2 + 1] - my; sxx += ex * ex; syy += ey * ey; sxy += ex * ey; }
+      var ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux;
+
+      // ฉายหมึกลงแนวไม้บรรทัด → หาคาบของขีดด้วย autocorrelation
+      var ss = [], ts = [], smin = Infinity, smax = -Infinity;
+      for (i = 0; i < m; i++) {
+        var s = (inl[i * 2] - mx) * ux + (inl[i * 2 + 1] - my) * uy;
+        ss.push(s); ts.push((inl[i * 2] - mx) * vx + (inl[i * 2 + 1] - my) * vy);
+        if (s < smin) smin = s; if (s > smax) smax = s;
+      }
+      var N = Math.ceil(smax - smin) + 1;
+      if (N < 40) return { ok: false, reason: 'short' };
+      var h = new Float32Array(N), mean = 0;
+      ss.forEach(function (s) { h[Math.round(s - smin)]++; });
+      for (i = 0; i < N; i++) mean += h[i];
+      mean /= N;
+      for (i = 0; i < N; i++) h[i] -= mean;
+      var maxLag = Math.min(Math.floor(N / 3), Math.round(side * 0.2)), ac = new Float32Array(maxLag + 2), a0 = 0;
+      for (i = 0; i < N; i++) a0 += h[i] * h[i];
+      if (!(a0 > 0)) return { ok: false, reason: 'flat' };
+      for (var lag = 1; lag <= maxLag + 1; lag++) {
+        var sum = 0;
+        for (i = 0; i + lag < N; i++) sum += h[i] * h[i + lag];
+        ac[lag] = sum / (N - lag) / (a0 / N);
+      }
+      var peaks = [];
+      for (lag = 3; lag <= maxLag; lag++) if (ac[lag] > ac[lag - 1] && ac[lag] >= ac[lag + 1] && ac[lag] > 0.08) peaks.push(lag);
+      if (!peaks.length) return { ok: false, reason: 'period' };
+      // คาบพื้นฐาน = ยอดแรก (ระยะสั้นสุด) ที่สูงใกล้เคียงยอดสูงสุด (ยอดที่ 2–3 เท่าของคาบอาจสูงกว่าเล็กน้อย)
+      var acMax = peaks.reduce(function (m, l) { return Math.max(m, ac[l]); }, 0);
+      var P = peaks.filter(function (l) { return ac[l] >= acMax * 0.6; })[0];
+      // ยอดที่ครึ่งคาบ = คาบที่เจอคือ 1 ซม. (ขีดยาว) → ใช้คาบครึ่งหนึ่ง (0.5 ซม.)
+      for (var guard = 0; guard < 3; guard++) {
+        var half = peaks.filter(function (l) { return Math.abs(l - P / 2) <= Math.max(1.5, P * 0.12) && ac[l] >= ac[P] * 0.35; });
+        if (!half.length) break;
+        P = half.reduce(function (b, l) { return ac[l] > ac[b] ? l : b; }, half[0]);
+      }
+      var sm = new Float32Array(N);
+      for (i = 1; i < N - 1; i++) sm[i] = h[i - 1] + h[i] + h[i + 1];
+      var hmax = 0; for (i = 0; i < N; i++) if (sm[i] > hmax) hmax = sm[i];
+      // ไม้บรรทัดที่ขีด 1 ซม. ยาว/มีตัวเลข แต่ขีด 0.5 ซม. สั้น: คาบที่เด่นจะเป็น 1 ซม.
+      // ตรวจกลางระหว่างขีดเด่นคู่ติดกัน ถ้ามีขีดสั้นอยู่ตรงกลางสม่ำเสมอ ให้ใช้คาบครึ่งหนึ่ง
+      function val(x) { x = Math.round(x); var v = -Infinity; for (var q = x - 1; q <= x + 1; q++) if (q >= 0 && q < N && sm[q] > v) v = sm[q]; return v; }
+      function hasHalfTicks(per) {
+        var pk = [], g2 = Math.max(2, Math.round(per * 0.7)), q;
+        for (q = 1; q < N - 1; q++) {
+          if (sm[q] < hmax * 0.3 || sm[q] < sm[q - 1] || sm[q] < sm[q + 1]) continue;
+          if (pk.length && q - pk[pk.length - 1] < g2) { if (sm[q] > sm[pk[pk.length - 1]]) pk[pk.length - 1] = q; continue; }
+          pk.push(q);
+        }
+        var sP = 0, sM = 0, sQ = 0, n = 0;
+        for (q = 1; q < pk.length; q++) {
+          var a = pk[q - 1], b = pk[q];
+          if (b - a < per * 0.7 || b - a > per * 1.3) continue;
+          sP += (sm[a] + sm[b]) / 2; sM += val((a + b) / 2); sQ += (val(a + (b - a) / 4) + val(a + 3 * (b - a) / 4)) / 2; n++;
+        }
+        if (n < 4) return false;
+        sP /= n; sM /= n; sQ /= n;
+        return sM - sQ > 0.25 * (sP - sQ);
+      }
+      if (P / 2 >= 3 && hasHalfTicks(P)) P = P / 2;
+      // ปรับคาบจากตำแหน่งขีดจริง (เส้นตรงผ่านตำแหน่งขีดทั้งหมด)
+      var tp = [], gap = Math.max(2, Math.round(P * 0.5));
+      for (i = 1; i < N - 1; i++) {
+        if (sm[i] < hmax * 0.25 || sm[i] < sm[i - 1] || sm[i] < sm[i + 1]) continue;
+        if (tp.length && i - tp[tp.length - 1] < gap) { if (sm[i] > sm[tp[tp.length - 1]]) tp[tp.length - 1] = i; continue; }
+        tp.push(i);
+      }
+      var period = P, x0 = tp.length ? tp[0] : 0, used = 0;
+      for (var pass = 0; pass < 4 && tp.length >= 4; pass++) {
+        var sk = 0, sx = 0, skk = 0, skx = 0, cntp = 0, idx = [0];
+        // ไล่นับลำดับขีดทีละช่วง (ไม่สะสมความคลาดเคลื่อนของคาบเริ่มต้น)
+        for (var j = 1; j < tp.length; j++) idx.push(idx[j - 1] + Math.max(1, Math.round((tp[j] - tp[j - 1]) / period)));
+        tp.forEach(function (t, j) {
+          var kk = idx[j];
+          if (pass > 0 && Math.abs(t - (x0 + kk * period)) > period * 0.3) return;
+          sk += kk; sx += t; skk += kk * kk; skx += kk * t; cntp++;
+        });
+        if (cntp < 4) break;
+        var den = cntp * skk - sk * sk;
+        if (!den) break;
+        var k = (cntp * skx - sk * sx) / den;
+        if (!(k > P * 0.7 && k < P * 1.3)) break;
+        period = k; x0 = (sx - k * sk) / cntp; used = cntp;
+      }
+      if (used < 5) return { ok: false, reason: 'ticks' };
+      var pxPerCm = period / RULER_TICK_CM;
+      // ภาพทั้งภาพควรกว้าง 6–100 ซม. ถ้าไม่ใช่แสดงว่าจับคาบผิด
+      if (side / pxPerCm < 6 || side / pxPerCm > 100) return { ok: false, reason: 'range' };
+      var tmin = Infinity, tmax = -Infinity;
+      ts.forEach(function (t) { if (t < tmin) tmin = t; if (t > tmax) tmax = t; });
+      return { ok: true, pxPerCm: pxPerCm, ticks: used, mx: mx, my: my, ux: ux, uy: uy, vx: vx, vy: vy,
+        s0: smin, s1: smax, t0: tmin, t1: tmax, phase: smin + x0, period: period };
+    }
+    // v1.1.0: ไม้บรรทัดจริงแบบพิมพ์ (พื้นเหลือง ขีดดำ มีด้าน ซม. และอาจมีด้านนิ้ว)
+    // หาแถบเหลือง → ขอบยาวสองด้าน → อ่านขีดจากแต่ละขอบ → แยกด้าน ซม. ออกจากด้านนิ้ว แล้วใช้ระยะ 1 ซม. จริงเป็นสเกล
+    function strip(L, W, H) {
+      // ย่อทีละ q พิกเซลเพื่อหากลุ่มสีเหลืองที่ใหญ่ที่สุด
+      var q = Math.max(1, Math.round(Math.max(W, H) / 500)), w = Math.floor(W / q), h = Math.floor(H / q);
+      var m = new Uint8Array(w * h), seen = new Uint8Array(w * h), x, y, i, best = null;
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        i = (y * q * W + x * q) * 3;
+        if (isYellow(L, i)) m[y * w + x] = 1;
+      }
+      for (var k = 0; k < w * h; k++) {
+        if (!m[k] || seen[k]) continue;
+        var st = [k], comp = [];
+        seen[k] = 1;
+        while (st.length) {
+          var c = st.pop(), cx = c % w, cy = (c - cx) / w;
+          comp.push(cx * q, cy * q);
+          // มองข้ามขีดและตัวเลขดำได้ 2 ช่อง
+          for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
+            var nx = cx + dx, ny = cy + dy, t = ny * w + nx;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h || seen[t] || !m[t]) continue;
+            seen[t] = 1; st.push(t);
+          }
+        }
+        if (!best || comp.length > best.length) best = comp;
+      }
+      return best && best.length / 2 >= 150 ? best : null;
+    }
+    function isYellow(L, i) { return L[i] > 45 && L[i + 2] > 42 && L[i + 1] < 28 && L[i + 2] > 1.8 * Math.abs(L[i + 1]); }
+
+    // เส้นตรง t = a + b·s ที่ทนต่อจุดผิด (เช่น นิ้วบังขอบไม้บรรทัด)
+    function fitLine(p) {
+      var use = p, a = 0, b = 0;
+      for (var pass = 0; pass < 6; pass++) {
+        var n = use.length, ss = 0, st = 0, s2 = 0, sx = 0;
+        if (n < 8) return null;
+        use.forEach(function (o) { ss += o[0]; st += o[1]; s2 += o[0] * o[0]; sx += o[0] * o[1]; });
+        var den = n * s2 - ss * ss;
+        if (!den) return null;
+        b = (n * sx - ss * st) / den; a = (st - b * ss) / n;
+        var r = p.map(function (o) { return Math.abs(o[1] - a - b * o[0]); });
+        var md = r.slice().sort(function (x, y) { return x - y; })[Math.floor(r.length / 2)];
+        use = p.filter(function (o, i) { return r[i] <= Math.max(1, md * 2.5); });
+      }
+      return { a: a, b: b };
+    }
+
+    // คาบของขีดในเส้นสแกนหนึ่งเส้น: คืนคาบและความสม่ำเสมอ
+    function comb(pr, lo, hi) {
+      var N = pr.length, mean = 0, a0 = 0, i, lag, best = null, ac = [];
+      for (i = 0; i < N; i++) mean += pr[i];
+      mean /= N;
+      for (i = 0; i < N; i++) a0 += (pr[i] - mean) * (pr[i] - mean);
+      if (!(a0 / N > 4)) return null;
+      for (lag = 1; lag <= hi + 1; lag++) {
+        var s = 0;
+        for (i = 0; i + lag < N; i++) s += (pr[i] - mean) * (pr[i + lag] - mean);
+        ac[lag] = s / (N - lag) / (a0 / N);
+      }
+      var pk = [];
+      for (lag = Math.max(2, lo); lag <= hi; lag++) if (ac[lag] >= ac[lag - 1] && ac[lag] > ac[lag + 1] && ac[lag] > 0.3) pk.push(lag);
+      if (!pk.length) return null;
+      var top = pk.reduce(function (m, l) { return Math.max(m, ac[l]); }, 0);
+      best = pk.filter(function (l) { return ac[l] >= top * 0.8; })[0];
+      // ละเอียดกว่าพิกเซล: พาราโบลา แล้วใช้ยอดที่ไกลออกไปช่วยเฉลี่ย
+      function sub(l) { var d = ac[l - 1] - 2 * ac[l] + ac[l + 1]; return d ? l + 0.5 * (ac[l - 1] - ac[l + 1]) / d : l; }
+      var P = sub(best), er = Math.max(1, Math.min(2, Math.floor(P * 0.2)));
+      for (var m = 2; m <= 60 && m * P < hi - 2; m++) {
+        var g = Math.round(m * P), b2 = g;
+        for (var e = -er; e <= er; e++) if (ac[g + e] > ac[b2]) b2 = g + e;
+        if (!(ac[b2] > 0.25) || !(ac[b2] >= ac[b2 - 1] && ac[b2] >= ac[b2 + 1])) break;
+        P = sub(b2) / m;
+      }
+      return { P: P, score: ac[best] };
+    }
+
+    function findPrinted(rgba, W, H) {
+      var n = W * H, L = lab(rgba, n), side = Math.max(W, H), i;
+      var pts = strip(L, W, H);
+      if (!pts) return { ok: false, reason: 'no-yellow' };
+      var np = pts.length / 2, mx = 0, my = 0;
+      for (i = 0; i < np; i++) { mx += pts[i * 2]; my += pts[i * 2 + 1]; }
+      mx /= np; my /= np;
+      var sxx = 0, syy = 0, sxy = 0;
+      for (i = 0; i < np; i++) { var ex = pts[i * 2] - mx, ey = pts[i * 2 + 1] - my; sxx += ex * ex; syy += ey * ey; sxy += ex * ey; }
+      var ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux;
+      var s0 = Infinity, s1 = -Infinity, t0 = Infinity, t1 = -Infinity;
+      for (i = 0; i < np; i++) {
+        var s = (pts[i * 2] - mx) * ux + (pts[i * 2 + 1] - my) * uy, t = (pts[i * 2] - mx) * vx + (pts[i * 2 + 1] - my) * vy;
+        if (s < s0) s0 = s; if (s > s1) s1 = s; if (t < t0) t0 = t; if (t > t1) t1 = t;
+      }
+      var len = s1 - s0, hgt = t1 - t0;
+      if (len < side * 0.15 || len < hgt * 2.2) return { ok: false, reason: 'shape' };
+
+      function at(s, t, c) {
+        var x = mx + ux * s + vx * t, y = my + uy * s + vy * t;
+        var xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+        if (xi < 0 || yi < 0 || xi >= W - 1 || yi >= H - 1) return null;
+        var k = (yi * W + xi) * 3 + c, r = W * 3;
+        return (L[k] * (1 - fx) + L[k + 3] * fx) * (1 - fy) + (L[k + r] * (1 - fx) + L[k + r + 3] * fx) * fy;
+      }
+      function yellowAt(s, t) {
+        var x = Math.round(mx + ux * s + vx * t), y = Math.round(my + uy * s + vy * t);
+        return x >= 0 && y >= 0 && x < W && y < H && isYellow(L, (y * W + x) * 3);
+      }
+      // ขอบบนและขอบล่างของแถบเหลือง
+      var up = [], dn = [], pad = hgt * 0.03;
+      for (s = s0 + len * 0.02; s < s1 - len * 0.02; s += Math.max(1, len / 300)) {
+        for (t = t0 - 3; t < t0 + hgt * 0.5; t++) if (yellowAt(s, t) && yellowAt(s, t + 1)) { up.push([s, t]); break; }
+        for (t = t1 + 3; t > t1 - hgt * 0.5; t--) if (yellowAt(s, t) && yellowAt(s, t - 1)) { dn.push([s, t]); break; }
+      }
+      var eU = fitLine(up), eD = fitLine(dn);
+      if (!eU || !eD) return { ok: false, reason: 'edge' };
+      var hh = (eD.a - eU.a), N = Math.floor(len * 0.97), sA = s0 + len * 0.015;
+      if (hh < 12) return { ok: false, reason: 'thin' };
+
+      // อ่านขีดจากขอบเข้ามาด้านใน: แถวตื้น = ขีดย่อย, แถวลึก = ขีดยาว (1 ซม. หรือ 1 นิ้ว)
+      function edge(e, dir) {
+        var rows = [];
+        for (var f = 0.02; f <= 0.42; f += Math.max(0.01, 1 / hh)) {
+          var pr = new Float32Array(N), bad = 0;
+          for (var j = 0; j < N; j++) {
+            var sj = sA + j, v = at(sj, e.a + e.b * sj + dir * f * hh, 0);
+            if (v === null) { bad++; v = 85; }
+            pr[j] = v;
+          }
+          if (bad > N * 0.1) continue;
+          // ลบแสงเงาที่เปลี่ยนช้าๆ ตามแนวไม้บรรทัด
+          var R = Math.max(6, Math.round(N / 30)), acc = [0], o = new Float32Array(N);
+          for (j = 0; j < N; j++) acc.push(acc[j] + pr[j]);
+          for (j = 0; j < N; j++) { var a = Math.max(0, j - R), b = Math.min(N, j + R + 1); o[j] = Math.max(0, (acc[b] - acc[a]) / (b - a) - pr[j]); }
+          var c = comb(o, 2, Math.floor(N / 3.2));
+          if (c) rows.push({ f: f, P: c.P, score: c.score, pr: o });
+        }
+        // รวมแถวที่ได้คาบใกล้กัน
+        var gs = [];
+        rows.forEach(function (r) {
+          var g = gs.filter(function (g) { return Math.abs(g.P - r.P) < g.P * 0.04; })[0];
+          if (!g) { g = { P: r.P, w: 0, n: 0, best: r, sum: 0, fs: 0 }; gs.push(g); }
+          g.w += r.score; g.sum += r.P * r.score; g.n++; g.P = g.sum / g.w; g.fs += r.f;
+          if (r.score > g.best.score) g.best = r;
+        });
+        return gs.filter(function (g) { return g.n >= 2; });
+      }
+      var A = edge(eU, 1), B = edge(eD, -1);
+      function near(a, b, tol) { return Math.abs(a / b - 1) <= tol; }
+      function has(gs, P) { return gs.some(function (g) { return near(g.P, P, 0.05); }); }
+
+      // ให้คะแนนทุกคาบที่เป็นไปได้ว่าเป็น "1 ซม."
+      var cand = null;
+      [[A, B, eU, 1], [B, A, eD, -1]].forEach(function (z) {
+        z[0].forEach(function (g) {
+          var P = g.P, sc = g.best.score;
+          if (P < 6) return;
+          var mm = has(z[0], P / 10), half = has(z[0], P / 2), inch = has(z[1], P * 2.54), inch8 = has(z[1], P * 2.54 / 8) || has(z[1], P * 2.54 / 16);
+          var asInch = has(z[1], P / 2.54) || has(z[0], P / 8) || has(z[0], P / 16);
+          if (asInch) return;
+          if (!mm && !inch && !(half && inch8)) return;   // ต้องมีหลักฐานว่าเป็น ซม. จริง ไม่ใช่นิ้วหรือครึ่ง ซม.
+          sc += (mm ? 1.5 : 0) + (inch ? 1.5 : 0) + (half ? 0.5 : 0) + (inch8 ? 0.5 : 0);
+          if (!cand || sc > cand.sc) cand = { sc: sc, g: g, e: z[2], dir: z[3], mm: mm, inch: inch };
+        });
+      });
+      var dbg = { A: A.map(function (g) { return g.P.toFixed(2) + 'x' + g.n + '@' + (g.fs / g.n).toFixed(2); }).join(' '), B: B.map(function (g) { return g.P.toFixed(2) + 'x' + g.n + '@' + (g.fs / g.n).toFixed(2); }).join(' ') };
+      if (!cand) return { ok: false, reason: 'ticks', dbg: dbg };
+
+      // ตำแหน่งขีด 1 ซม. จริง → เส้นตรงผ่านทุกขีด (แม่นกว่าคาบเฉลี่ย)
+      var P = cand.g.P, pr = cand.g.best.pr, off = 0, bs = -1, j;
+      for (var o2 = 0; o2 < P; o2 += 0.5) {
+        var sum = 0;
+        for (var c = o2; c < N; c += P) sum += pr[Math.min(N - 1, Math.round(c))];
+        if (sum > bs) { bs = sum; off = o2; }
+      }
+      var ref = bs / Math.max(1, Math.floor(N / P)), px = off, ks = [], xs = [], win = Math.max(1, Math.round(P * 0.12));
+      for (var kk = 0; px < N; kk++) {
+        var w0 = 0, w1 = 0;
+        for (j = Math.round(px) - win; j <= Math.round(px) + win; j++) if (j >= 0 && j < N) { w0 += pr[j]; w1 += pr[j] * j; }
+        if (w0 > ref * 0.5) { var ctr = w1 / w0; ks.push(kk); xs.push(ctr); px = ctr + P; } else px += P;
+      }
+      if (ks.length < 4) return { ok: false, reason: 'few', dbg: dbg };
+      var m = ks.length, sk = 0, sx = 0, skk = 0, skx = 0;
+      ks.forEach(function (k, i) { sk += k; sx += xs[i]; skk += k * k; skx += k * xs[i]; });
+      var slope = (m * skx - sk * sx) / (m * skk - sk * sk), icpt = (sx - slope * sk) / m;
+      if (!near(slope, P, 0.04)) return { ok: false, reason: 'fit', dbg: dbg };
+      var cm = slope * Math.sqrt(1 + cand.e.b * cand.e.b);
+      if (side / cm < 5 || side / cm > 130) return { ok: false, reason: 'range', dbg: dbg };
+      var ma = eU.a, mb = eD.a;
+      return { ok: true, kind: 'printed', pxPerCm: cm, ticks: m, mx: mx, my: my, ux: ux, uy: uy, vx: vx, vy: vy,
+        s0: s0, s1: s1, t0: ma, t1: mb, phase: sA + icpt, period: slope / 2, edge: cand.e, dbg: dbg };
+    }
+    return { lab: lab, find: find, findPrinted: findPrinted };
+  })();
+
+  // ------------------------------------------------------------------ หาขอบแผลอัตโนมัติ (v1.1.1)
+  // 1) เรียนรู้เฉดสีผิวจากรูปนั้นเอง  2) ให้คะแนนพิกเซลที่สีต่างจากผิว (เนื้อตายดำ/เหลือง เนื้อแดง)
+  // 3) หาเส้นขอบปิด 1 เส้นรอบกลางแผลที่คะแนนรวมดีที่สุด: ข้างในเป็นแผล ข้างนอกเป็นผิว ตรงกับรอยต่อของสี และเส้นเรียบ
+  //    ส่วนที่ไม้บรรทัดบังไม่มีคะแนน เส้นจึงลากต่อจากส่วนที่เห็น (แจ้งผู้ใช้ว่าเป็นค่าประมาณ)
+  var AutoWound = (function () {
+    var NA = 144;
+    function boxBlur(src, W, H, r) {
+      var t = new Float32Array(W * H), o = new Float32Array(W * H), x, y, a, n = 2 * r + 1;
+      function cl(v, m) { return v < 0 ? 0 : v > m ? m : v; }
+      for (y = 0; y < H; y++) { a = 0; for (x = -r; x <= r; x++) a += src[y * W + cl(x, W - 1)]; for (x = 0; x < W; x++) { t[y * W + x] = a / n; a += src[y * W + cl(x + r + 1, W - 1)] - src[y * W + cl(x - r, W - 1)]; } }
+      for (x = 0; x < W; x++) { a = 0; for (y = -r; y <= r; y++) a += t[cl(y, H - 1) * W + x]; for (y = 0; y < H; y++) { o[y * W + x] = a / n; a += t[cl(y + r + 1, H - 1) * W + x] - t[cl(y - r, H - 1) * W + x]; } }
+      return o;
+    }
+    function blobs(m, w, hidden, W, H) {
+      var seen = new Uint8Array(W * H), out = [];
+      for (var i = 0; i < W * H; i++) {
+        if (!m[i] || seen[i]) continue;
+        var st = [i], b = { s: 0, x: 0, y: 0, n: 0, x0: W, x1: 0, y0: H, y1: 0, t: 0 };
+        seen[i] = 1;
+        while (st.length) {
+          var p = st.pop(), x = p % W, y = (p - x) / W;
+          b.s += w[p]; b.x += x * w[p]; b.y += y * w[p]; b.n++; if (x < b.x0) b.x0 = x; if (x > b.x1) b.x1 = x; if (y < b.y0) b.y0 = y; if (y > b.y1) b.y1 = y;
+          if (hidden[p - 4] || hidden[p + 4] || hidden[p - 4 * W] || hidden[p + 4 * W]) b.t++;
+          if (x > 0) go(p - 1); if (x < W - 1) go(p + 1); if (y > 0) go(p - W); if (y < H - 1) go(p + W);
+        }
+        b.x /= b.s; b.y /= b.s; out.push(b);
+      }
+      function go(q) { if (m[q] && !seen[q]) { seen[q] = 1; st.push(q); } }
+      return out.sort(function (a, b) { return b.s - a.s; });
+    }
+    function median(v) { v.sort(function (p, q) { return p - q; }); return v[Math.floor(v.length / 2)] || 0; }
+
+    function find(F0, W, H, hidden, focus, dbg) {
+      var N = W * H, i, k, x, y, F = [];
+      for (k = 0; k < 3; k++) { var ch = new Float32Array(N); for (i = 0; i < N; i++) ch[i] = F0[i * 3 + k]; F.push(boxBlur(ch, W, H, 1)); }
+      var cls = new Uint8Array(N), bins = new Float32Array(100), n0 = 0;
+      for (i = 0; i < N; i++) {
+        var L = F[0][i], a = F[1][i], b = F[2][i], c = Math.hypot(a, b);
+        if ((L > 55 && c < 11) || (b < -2 && a < 4 && L > 28) || (L > 38 && c < 5)) { cls[i] = 1; continue; }   // ถุงมือ ผ้า กระดาษ
+        if (hidden[i] || L < 30 || a < 2 || b < 2 || c < 11 || c > 45) continue;
+        bins[Math.min(89, Math.floor(Math.atan2(b, a) * 180 / Math.PI))]++; n0++;
+      }
+      if (n0 < N * 0.03) return { ok: false, reason: 'skin' };
+      var bestB = -1, hue0 = 0;
+      for (var h = 5; h < 85; h++) { var sb = 0; for (k = -5; k <= 5; k++) sb += bins[h + k]; if (sb > bestB) { bestB = sb; hue0 = h + 0.5; } }
+      var Ls = [], Cs = [];
+      for (i = 0; i < N; i++) {
+        if (hidden[i] || cls[i] || F[0][i] < 30) continue;
+        var c2 = Math.hypot(F[1][i], F[2][i]);
+        if (c2 > 10 && Math.abs(Math.atan2(F[2][i], F[1][i]) * 180 / Math.PI - hue0) < 8) { Ls.push(F[0][i]); Cs.push(c2); }
+      }
+      var L0 = median(Ls), C0 = median(Cs), R0 = Math.max(W, H), v = new Float32Array(N), w = new Float32Array(N);
+      for (i = 0; i < N; i++) {
+        if (hidden[i] || cls[i]) continue;
+        var Lp = F[0][i], ap = F[1][i], bp = F[2][i], cp = Math.hypot(ap, bp), dh = Math.atan2(bp, ap) * 180 / Math.PI - hue0;
+        v[i] = Math.min(1.5,
+          Math.max(0, dh - 9) * 0.07 * Math.min(1, cp / 7) * Math.min(1, Math.max(0, L0 + 14 - Lp) / 8)   // เนื้อตายเหลือง/น้ำตาล/เขียว (มืดกว่าผิวที่สะท้อนแสง)
+          + Math.max(0, -dh - 14) * 0.035 * Math.min(1, cp / 18) * Math.max(0.3, Math.min(1, (ap / Math.max(8, Lp) - 0.38) / 0.15))                                          // เนื้อแดง
+          + Math.max(0, ap - C0 * 0.85) * 0.06
+          + (cp < C0 * 0.5 && Lp < L0 - 10 && (Lp < 28 || bp > 3) ? Math.min(1.2, (L0 - 10 - Lp) * 0.05) : 0)                     // ดำ/เทา
+          + Math.max(0, Math.max(20, L0 * 0.45) - Lp) * 0.06);
+        if (bp < 3 && ap > 3) v[i] = 0;   // รอยช้ำสีม่วง ผิวยังไม่เปิด
+      }
+      // เงามืดตามรอยพับผ้า/ใต้ถุงมือ ไม่ใช่แผล: ลดคะแนนเมื่อรอบๆ เป็นผ้าหรือถุงมือมาก
+      var cf = new Float32Array(N); for (i = 0; i < N; i++) cf[i] = cls[i] && !hidden[i] ? 1 : 0;
+      cf = boxBlur(cf, W, H, Math.round(R0 / 28));
+      for (i = 0; i < N; i++) v[i] *= Math.max(0, 1 - 3.5 * Math.max(0, cf[i] - 0.1));
+      v = boxBlur(v, W, H, 1);
+      var m = new Uint8Array(N), rs = Math.max(1, Math.round(R0 / 110)), vis = new Float32Array(N);
+      for (i = 0; i < N; i++) { vis[i] = hidden[i] ? 0 : 1; if (hidden[i]) v[i] = 0; }
+      var vs = boxBlur(v, W, H, rs), vn = boxBlur(vis, W, H, rs);
+      for (i = 0; i < N; i++) vs[i] /= Math.max(0.2, vn[i]);
+      for (i = 0; i < N; i++) {
+        x = i % W; y = (i - x) / W;
+        if (hidden[i]) { v[i] = 0; continue; }
+        w[i] = Math.min(v[i], vs[i]) * Math.exp(-Math.pow(Math.hypot(x - focus.x, y - focus.y) / R0 / (focus.s || 0.26), 2));
+        m[i] = w[i] > 0.42 ? 1 : 0;
+      }
+      if (dbg) dbg.init = m;
+      var bl = blobs(m, w, hidden, W, H);
+      if (!bl.length || bl[0].n < N * 0.0006) return { ok: false, reason: 'none' };
+      // กลางแผล: ก้อนหลัก รวมก้อนใหญ่อื่นที่อยู่ใกล้ (แผลที่ถูกไม้บรรทัดแบ่งเป็นสองฝั่ง)
+      var M = bl[0], bb = [M.x0, M.x1, M.y0, M.y1], C, res = null, size = Math.sqrt(M.n);
+      bl.slice(1).forEach(function (b) {
+        var gap = Math.hypot(Math.max(0, b.x0 - M.x1, M.x0 - b.x1), Math.max(0, b.y0 - M.y1, M.y0 - b.y1));
+        // อยู่คนละฝั่งของไม้บรรทัด: เส้นตรงระหว่างสองก้อนผ่านไม้บรรทัด และก้อนอยู่ในแนวเดียวกับแผลหลัก
+        var nh = 0, ov = Math.max(Math.min(b.x1, M.x1) - Math.max(b.x0, M.x0), 0) / (b.x1 - b.x0 + 1), ow = Math.max(Math.min(b.y1, M.y1) - Math.max(b.y0, M.y0), 0) / (b.y1 - b.y0 + 1);
+        for (var z = 0; z <= 60; z++) if (hidden[Math.round(b.y + (M.y - b.y) * z / 60) * W + Math.round(b.x + (M.x - b.x) * z / 60)]) nh++;
+        var across = b.t > 3 && M.t > 3 && nh > 5 && Math.max(ov, ow) > 0.6;
+        if (b.s > M.s * (across ? 0.03 : 0.2) && gap < size * (across ? 1.1 : 0.2)) bb = [Math.min(bb[0], b.x0), Math.max(bb[1], b.x1), Math.min(bb[2], b.y0), Math.max(bb[3], b.y1)];
+      });
+      C = { x: (bb[0] + bb[1]) / 2, y: (bb[2] + bb[3]) / 2 };
+      // ขอบแผลต้องอยู่ใกล้ก้อนที่พบ ไม่ลามไปถึงเงาหรือผ้าที่อยู่ไกล
+      var mg = Math.max(size, bb[1] - bb[0], bb[3] - bb[2]) * 0.3, box = [bb[0] - mg, bb[1] + mg, bb[2] - mg, bb[3] + mg];      for (var it = 0; it < 4; it++) {
+        res = contour(F, v, cls, hidden, W, H, C, box);
+        var g = centroid(res.pts);
+        if (Math.hypot(g.x - C.x, g.y - C.y) < 1) break;
+        C = g;
+      }
+      if (dbg) dbg.C = C;
+      if (res.area < N * 0.0008) return { ok: false, reason: 'small' };
+      if (res.area > N * 0.5) return { ok: false, reason: 'large' };
+      // เส้นขอบต้องคั่นระหว่างแผลกับผิวจริง ไม่ใช่เส้นที่เดา
+      if (res.inside < 0.22) return { ok: false, reason: 'weak' };
+      res.ok = true;
+      return res;
+    }
+
+    function centroid(p) {
+      var A = 0, X = 0, Y = 0;
+      for (var i = 0; i < p.length; i++) { var q = p[(i + 1) % p.length], c = p[i].x * q.y - q.x * p[i].y; A += c; X += (p[i].x + q.x) * c; Y += (p[i].y + q.y) * c; }
+      return { x: X / (3 * A), y: Y / (3 * A) };
+    }
+
+    function contour(F, v, cls, hidden, W, H, C, box) {
+      var RM = Math.floor(Math.max(W, H) * 0.5), cost = [], hid = [], a, r, k, MAXD = 5;
+      for (a = 0; a < NA; a++) {
+        var t = a * 2 * Math.PI / NA, ux = Math.cos(t), uy = Math.sin(t), P = new Int32Array(RM + 6).fill(-1), E = new Float32Array(RM), hd = new Uint8Array(RM), cum = 0;
+        for (r = 0; r < RM + 6; r++) { var x = Math.round(C.x + ux * r), y = Math.round(C.y + uy * r); if (x >= 0 && y >= 0 && x < W && y < H) P[r] = y * W + x; }
+        for (r = 0; r < RM; r++) {
+          var p = P[r];
+          if (p < 0) { E[r] = 1e4; continue; }
+          hd[r] = hidden[p];
+          // ในแผล: + ถ้าสีเป็นแผล, − ถ้าเหมือนผิว
+          var px = p % W, py = (p - px) / W;
+          if (px < box[0] || px > box[1] || py < box[2] || py > box[3]) cum -= 0.5;
+          else if (hidden[p]) cum -= 0.015; else cum += cls[p] ? -0.6 : Math.max(-0.3, Math.min(0.5, v[p] - 0.3));
+          var e = 0;
+          if (r > 5 && !hidden[p]) {
+            var dI = [0, 0, 0, 0], dO = [0, 0, 0, 0], nI = 0, nO = 0;
+            for (k = 1; k <= 4; k++) {
+              var q = P[r - k], o = P[r + k];
+              if (q >= 0 && !hidden[q]) { nI++; dI[0] += F[0][q]; dI[1] += F[1][q]; dI[2] += F[2][q]; dI[3] += v[q]; }
+              if (o >= 0 && !hidden[o]) { nO++; dO[0] += F[0][o]; dO[1] += F[1][o]; dO[2] += F[2][o]; dO[3] += v[o]; }
+            }
+            if (nI > 1 && nO > 1) {
+              var dl = dI[0] / nI - dO[0] / nO, da = dI[1] / nI - dO[1] / nO, db = dI[2] / nI - dO[2] / nO;
+              var dv = dI[3] / nI - dO[3] / nO;
+              e = Math.min(1, Math.sqrt(dl * dl * 0.3 + da * da + db * db) / 11) * Math.max(0, Math.min(1, dv / 0.25)) + 1.2 * Math.max(-0.6, Math.min(0.8, dv));
+            }
+          }
+          E[r] = r < 4 ? 1e3 : -(cum * 0.45 + e * 2.2);
+        }
+        cost.push(E); hid.push(hd);
+      }
+      // เส้นทางปิดที่ดีที่สุด (เดินสองรอบแล้วใช้รอบที่สอง ให้ปลายบรรจบกัน)
+      var T = NA * 3, back = [], D = Float32Array.from(cost[0]), s;
+      for (s = 1; s < T; s++) {
+        var c = cost[s % NA], D2 = new Float32Array(RM), B = new Int8Array(RM), mn = Infinity;
+        for (r = 0; r < RM; r++) {
+          var best = Infinity, bk = 0;
+          for (k = -MAXD; k <= MAXD; k++) {
+            if (r + k < 0 || r + k >= RM) continue;
+            var z = k / Math.max(12, r) * NA / 6.28, q2 = D[r + k] + 0.55 * z * z;
+            if (q2 < best) { best = q2; bk = k; }
+          }
+          D2[r] = best + c[r]; B[r] = bk; if (D2[r] < mn) mn = D2[r];
+        }
+        for (r = 0; r < RM; r++) D2[r] -= mn;
+        D = D2; back.push(B);
+      }
+      r = 0; for (k = 1; k < RM; k++) if (D[k] < D[r]) r = k;
+      var R = new Array(NA);
+      for (s = T - 1; s > 0; s--) { if (s >= NA && s < NA * 2) R[s % NA] = r; r += back[s - 1][r]; }
+      var pts = [], nh = 0, area = 0, sum = 0, n = 0, border = 0, hidA = [];
+      for (a = 0; a < NA; a++) {
+        var t2 = a * 2 * Math.PI / NA, X = C.x + Math.cos(t2) * R[a], Y = C.y + Math.sin(t2) * R[a];
+        var hh = hid[a][R[a]] || hid[a][Math.min(RM - 1, R[a] + 2)] || hid[a][Math.max(0, R[a] - 2)] ? 1 : 0;
+        nh += hh; pts.push({ x: X + 0.5, y: Y + 0.5, hidden: !!hh });
+        if (X < 2 || Y < 2 || X > W - 3 || Y > H - 3) border++;
+        for (r = 0; r < R[a]; r++) { var p2 = Math.round(C.y + Math.sin(t2) * r) * W + Math.round(C.x + Math.cos(t2) * r); if (!hidden[p2]) { sum += v[p2] * r; n += r; } }
+        area += R[a] * R[a] * Math.PI / NA;
+      }
+      // เส้นขอบอยู่บนหรือชิดไม้บรรทัดยาวพอ = ไม้บรรทัดทับแผล
+      var tc = 0;
+      pts.forEach(function (q) {
+        for (var a = 0; a < 16; a++) { var X = Math.round(q.x + 5 * Math.cos(a * Math.PI / 8)), Y = Math.round(q.y + 5 * Math.sin(a * Math.PI / 8)); if (X >= 0 && Y >= 0 && X < W && Y < H && hidden[Y * W + X]) { tc++; return; } }
+      });
+      return { pts: pts, covered: tc / NA > 0.08, hidden: nh / NA, atBorder: border > 2, area: area, inside: n ? sum / n : 0 };
+    }
+    return { find: find };
+  })();
+  // ส่วนที่ไม้บรรทัดบัง: แถบไม้บรรทัดที่พบ + กระดาษขาวที่ติดกับไม้บรรทัด
+  function hiddenMask(F, W, H, r, k) {
+    var h = new Uint8Array(W * H), st = [], i, x, y;
+    for (i = 0; i < W * H; i++) {
+      x = i % W; y = (i - x) / W;
+      var L = F[i * 3], a = F[i * 3 + 1], b = F[i * 3 + 2];
+      if (b > 45 && L > 45 && b > 2.2 * Math.abs(a)) h[i] = 1;
+      if (!r) continue;
+      var px = x / k - r.mx, py = y / k - r.my, s = px * r.ux + py * r.uy, t = px * r.vx + py * r.vy, pad = r.pxPerCm * 0.15;
+      if (s >= r.s0 - pad && s <= r.s1 + pad && t >= r.t0 - pad && t <= r.t1 + pad) { h[i] = 1; st.push(i); }
+    }
+    function paper(q) { if (!h[q] && F[q * 3] > 62 && Math.abs(F[q * 3 + 1]) < 6 && F[q * 3 + 2] < 5) { h[q] = 1; st.push(q); } }
+    while (st.length) { i = st.pop(); x = i % W; y = (i - x) / W; if (x > 0) paper(i - 1); if (x < W - 1) paper(i + 1); if (y > 0) paper(i - W); if (y < H - 1) paper(i + W); }
+    // ขยายอีก 1 พิกเซล กันขอบเบลอของไม้บรรทัด
+    var o = h.slice();
+    for (i = 0; i < W * H; i++) if (h[i]) { x = i % W; if (x > 0) o[i - 1] = 1; if (x < W - 1) o[i + 1] = 1; if (i >= W) o[i - W] = 1; if (i + W < W * H) o[i + W] = 1; }
+    return o;
+  }
+  // v1.1.1: ไม้บรรทัดเหลืองของสถาบันกว้าง ~3.75 ซม. (อ่านจากรูปจริง 3 รูป: 3.67–3.82)
+  // ถ้าในรูปแคบกว่านี้ แปลว่ากล้องเอียงในแนวตั้งฉากกับไม้บรรทัด จึงยืดแนวนั้นกลับ
+  var RULER_WIDTH_CM = 3.75;
+  function tiltRatio(r) { return r && r.kind === 'printed' ? (r.t1 - r.t0) / r.pxPerCm / RULER_WIDTH_CM : 1; }
+
+  function convexHull(pts) {
+    var p = pts.map(function (q) { return [q.x, q.y]; }).sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
+    var lo = [], up = [], i;
+    for (i = 0; i < p.length; i++) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p[i]) <= 0) lo.pop(); lo.push(p[i]); }
+    for (i = p.length - 1; i >= 0; i--) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p[i]) <= 0) up.pop(); up.push(p[i]); }
+    up.pop(); lo.pop();
+    return lo.concat(up).map(function (q) { return { x: q[0], y: q[1] }; });
+  }
+
+  // แนวยาวที่สุด (หมุนหาทุก 1 องศา) และแนวตั้งฉาก จากชุดจุดขอบแผล
+  function woundAxes(pts) {
+    var hull = convexHull(pts);
+    if (hull.length < 2) return null;
+    var best = null, deg, t;
+    for (deg = 0; deg < 180; deg++) {
+      t = deg * Math.PI / 180;
+      var ux = Math.cos(t), uy = Math.sin(t), u0 = Infinity, u1 = -Infinity;
+      hull.forEach(function (p) { var u = p.x * ux + p.y * uy; if (u < u0) u0 = u; if (u > u1) u1 = u; });
+      if (!best || u1 - u0 > best.len) best = { len: u1 - u0, ux: ux, uy: uy };
+    }
+    var cx = 0, cy = 0;
+    hull.forEach(function (p) { cx += p.x; cy += p.y; });
+    cx /= hull.length; cy /= hull.length;
+    var a = { mx: cx, my: cy, ux: best.ux, uy: best.uy, vx: -best.uy, vy: best.ux, u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity };
+    hull.forEach(function (p) {
+      var u = (p.x - cx) * a.ux + (p.y - cy) * a.uy, v = (p.x - cx) * a.vx + (p.y - cy) * a.vy;
+      if (u < a.u0) a.u0 = u; if (u > a.u1) a.u1 = u; if (v < a.v0) a.v0 = v; if (v > a.v1) a.v1 = v;
+    });
+    return a;
+  }
+
+
+  // ------------------------------------------------------------------ ไม้บรรทัดโปร่งแสงบนจอ (v1.1.3)
+  // ใช้ร่วมกันในหน้ากล้องและหน้าวัดขนาด ความยาว 1 ซม. มาจากไม้บรรทัดจริงในภาพเสมอ ถ้ายังไม่มีสเกลจะไม่แสดงเลข
+  // ยาว 10 ซม. (ยืดได้ถึง 30 ซม. ตามขนาดแผลเมื่อกดวางตามแนว)  C = จุดกึ่งกลางบนขอบขีด (พิกัดภาพ จึงอยู่ติดที่เดิมเมื่อซูม)  A = มุมบนจอ  env = ขนาดจอ + ตัวแปลงพิกัด หน่วย css px
+  function makeRuler() {
+    var R = { on: true, C: null, A: 0, len: 10 }, g = null, E = null, grab = null, lastK = 24;
+    function cm(a) { return E.cm(Math.cos(a), Math.sin(a)) || lastK; }
+    R.outline = function (ctx, s, x, y, size, color) {
+      ctx.font = '700 ' + size + 'px Arial, Tahoma, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round'; ctx.lineWidth = size * 0.26; ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.strokeText(s, x, y);
+      ctx.fillStyle = color || '#fff'; ctx.fillText(s, x, y);
+    };
+    R.draw = function (ctx, env) {
+      E = env; g = null;
+      if (!R.on) return;
+      if (!R.C) R.C = E.toI({ x: E.W / 2, y: E.H * 0.62 });
+      var dx = Math.cos(R.A), dy = Math.sin(R.A), has = E.cm(dx, dy) > 0, k = cm(R.A), c = E.toS(R.C), half = R.len / 2 * k, wd = 27, i, s, h = null;
+      if (has) lastK = k;
+      // ปุ่มหมุนอยู่ที่ปลายไม้บรรทัด หรือจุดสุดท้ายที่ยังเห็นบนจอ
+      for (s = half + 22; s > -half; s -= 4) {
+        var X = c.x + dx * s - dy * wd / 2, Y = c.y + dy * s + dx * wd / 2;
+        if (X > 20 && X < E.W - 20 && Y > 20 && Y < E.H - (E.bottom || 0) - 20) { h = { x: X, y: Y }; break; }
+      }
+      g = { c: c, dx: dx, dy: dy, half: half, wd: wd, h: h };
+      ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(R.A);
+      ctx.fillStyle = 'rgba(255,255,255,.2)'; ctx.fillRect(-half - 6, 0, 2 * half + 12, wd);
+      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.strokeRect(-half - 6, 0, 2 * half + 12, wd);
+      ctx.lineWidth = 1; ctx.strokeStyle = '#fff'; ctx.strokeRect(-half - 6, 0, 2 * half + 12, wd);
+      if (has) {
+        // ขีดละเอียดขึ้นเมื่อซูมเข้า และเว้นเลขห่างขึ้นเมื่อถอยออก
+        var step = k >= 20 ? 1 : k >= 9 ? 5 : 10, every = k >= 14 ? 1 : k >= 8 ? 2 : 5, flip = Math.abs(R.A) > Math.PI / 2 + 0.01;
+        [['rgba(0,0,0,.9)', 1.4, 0.8], ['#fff', 0, 0]].forEach(function (z) {
+          ctx.fillStyle = z[0];
+          for (i = 0; i <= R.len * 10; i += step) { var w = (i % 10 ? 1 : 2) + z[1]; ctx.fillRect(-half + i * k / 10 - w / 2, 0, w, (i % 10 ? (i % 5 ? 4.5 : 7) : 11) + z[2]); }
+        });
+        for (i = 0; i <= R.len; i += every) { ctx.save(); ctx.translate(-half + i * k, wd - 7.5); if (flip) ctx.rotate(Math.PI); R.outline(ctx, String(i), 0, 0, 13); ctx.restore(); }
+      } else R.outline(ctx, 'ยังไม่มีสเกล', 0, wd / 2, 13);
+      ctx.restore();
+      if (h) {
+        ctx.beginPath(); ctx.arc(h.x, h.y, 14, 0, 7); ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fill(); ctx.lineWidth = 1.6; ctx.strokeStyle = '#fff'; ctx.stroke();
+        ctx.beginPath(); ctx.arc(h.x, h.y, 6.5, -2.4, 2.2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(h.x - 8.5, h.y + 1); ctx.lineTo(h.x - 2.5, h.y + 2); ctx.lineTo(h.x - 6, h.y + 8); ctx.closePath(); ctx.fillStyle = '#fff'; ctx.fill();
+      }
+    };
+    // จุดหมุน = ส่วนของไม้บรรทัดที่ใกล้กลางจอที่สุด ไม้บรรทัดจึงไม่เหวี่ยงหลุดจอเมื่อซูม
+    function pivot() { var s = Math.max(-g.half, Math.min(g.half, (E.W / 2 - g.c.x) * g.dx + (E.H / 2 - g.c.y) * g.dy)); return { x: g.c.x + g.dx * s, y: g.c.y + g.dy * s, s: s / g.half }; }
+    function rotate(a, p) {
+      R.A = Math.atan2(Math.sin(a), Math.cos(a));
+      var s = p.s * R.len / 2 * cm(R.A);
+      R.C = E.toI({ x: p.x - Math.cos(R.A) * s, y: p.y - Math.sin(R.A) * s });
+    }
+    R.turn = function (deg) { if (g) rotate(deg * Math.PI / 180, pivot()); };
+    R.degrees = function () { return Math.round(R.A * 180 / Math.PI); };
+    R.down = function (p) {
+      grab = null;
+      if (!R.on || !g) return false;
+      var x = p.x - g.c.x, y = p.y - g.c.y, s = x * g.dx + y * g.dy, n = -x * g.dy + y * g.dx;
+      var w = g.h && Math.hypot(p.x - g.h.x, p.y - g.h.y) < 24 ? 'turn' : Math.abs(s) < g.half + 10 && n > -9 && n < g.wd + 9 ? 'move' : '';
+      if (w) grab = { w: w, p: p, c: g.c, a: R.A, v: pivot() };
+      return !!w;
+    };
+    R.move = function (p) {
+      if (!grab) return false;
+      if (grab.w === 'turn') rotate(grab.a + Math.atan2(p.y - grab.v.y, p.x - grab.v.x) - Math.atan2(grab.p.y - grab.v.y, grab.p.x - grab.v.x), grab.v);
+      else R.C = E.toI({ x: Math.max(8, Math.min(E.W - 8, p.x)) - grab.p.x + grab.c.x, y: Math.max(8, Math.min(E.H - 8, p.y)) - grab.p.y + grab.c.y });
+      return true;
+    };
+    R.up = function () { var had = !!grab; grab = null; return had; };
+    // วางเลข 0 ที่ขอบแผลด้านหนึ่ง (p, q = ปลายสองด้านของแผลบนจอ) เลขเรียงจากซ้ายไปขวา
+    R.snap = function (p, q) {
+      if (!E) return;
+      if (q.x < p.x) { var z = p; p = q; q = z; }
+      R.A = Math.atan2(q.y - p.y, q.x - p.x);
+      R.len = Math.max(10, Math.min(30, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / cm(R.A) / 5) * 5));
+      var h = R.len / 2 * cm(R.A);
+      R.C = E.toI({ x: p.x + Math.cos(R.A) * h, y: p.y + Math.sin(R.A) * h });
+    };
+    return R;
+  }
+  // 1 ซม. จริงยาวกี่พิกเซลในทิศ (dx, dy) ของภาพ เมื่อกล้องเอียงในแนวตั้งฉากกับไม้บรรทัด
+  function cmAlong(r, tilt, dx, dy) { return r.pxPerCm / Math.hypot(dx * r.ux + dy * r.uy, (dx * r.vx + dy * r.vy) / tilt); }
+  function planeIn(r, tilt, p) { var x = p.x - r.mx, y = p.y - r.my; return { x: x * r.ux + y * r.uy, y: (x * r.vx + y * r.vy) / tilt }; }
+  function planeOut(r, tilt, p) { var t = p.y * tilt; return { x: r.mx + r.ux * p.x + r.vx * t, y: r.my + r.uy * p.x + r.vy * t }; }
+
+  // ------------------------------------------------------------------ กล้องในแอป (v1.1.3)
+  // ภาพสดแสดงด้วย <video> สเกลวาดทับบน canvas รูปที่บันทึกเป็นภาพเต็มไม่ซูม และวัดใหม่จากรูปนั้นอีกครั้งในหน้าวัดขนาด
+  var K = null, camOff = false, CAM_BASE = 1000, CAM_WORK = 320;
+
+  // Apps Script ไม่ให้หน้าแอปเปิดกล้องเอง จึงเปิดหน้ากล้องแยก (camera/index.html บนเว็บอื่น) แล้วรับรูปกลับทาง postMessage
+  // ถ้ายังไม่ได้ตั้งลิงก์หน้ากล้อง ใช้กล้องของเครื่อง
+  var camWin = null, camJob = null;
+  function camPageUrl() { var u = String(state.settings.CameraPageUrl || ''); return /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:\/])/.test(u) ? u : ''; }
+  function takePhoto(c, kind) {
+    state.photoTarget = c; state.photoKind = kind;
+    var url = camPageUrl();
+    if (url) {
+      closeCamWindow();
+      camWin = window.open(url, '_blank');
+      if (camWin) { camJob = { c: c, kind: kind, origin: new URL(url).origin }; return; }
+      toast('เบราว์เซอร์ปิดกั้นหน้ากล้อง จึงใช้กล้องของเครื่องแทน', 'error');
+    }
+    var md = navigator.mediaDevices, fp = document.featurePolicy;
+    if (url || camOff || !md || !md.getUserMedia || /\.googleusercontent\.com$/.test(location.hostname) || (fp && fp.allowsFeature && !fp.allowsFeature('camera'))) { $('aCamera').click(); return; }
+    openCamera(c, kind);
+  }
+  function closeCamWindow() { if (camWin) { try { camWin.close(); } catch (e) { /* ปิดไปแล้ว */ } } camWin = null; camJob = null; }
+  function onCamMessage(e) {
+    if (!camWin || !camJob || e.source !== camWin || e.origin !== camJob.origin || !e.data) return;
+    var d = e.data, j = camJob, jpeg = /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/;
+    if (d.nit === 'ready') camWin.postMessage({ nit: 'start', kind: j.kind }, j.origin);
+    if (d.nit !== 'photo') return;
+    var ok = state.token && cards.indexOf(j.c) >= 0 && typeof d.full === 'string' && typeof d.thumb === 'string' && d.full.length < 8e6 && d.thumb.length < 2e5 && jpeg.test(d.full) && jpeg.test(d.thumb);
+    camWin.postMessage({ nit: 'done' }, j.origin);
+    camWin = null; camJob = null;
+    if (!ok) { toast('รับรูปจากหน้ากล้องไม่สำเร็จ กรุณาถ่ายใหม่', 'error'); return; }
+    (j.kind === 'depth' ? setDepthPhoto : setCardPhoto)(j.c, { full: d.full, thumb: d.thumb });
+    openMeasure(j.c, j.kind);
+  }
+
+  function openCamera(c, kind) {
+    closeCamera();
+    var me = K = { c: c, kind: kind, Z: 1, W: 0, H: 0, last: null, lastAt: 0, ruler: makeRuler(), wound: kind !== 'depth', edge: false, touch: {}, stream: null, timer: 0,
+      base: document.createElement('canvas'), work: document.createElement('canvas') };
+    show($('camModal'), true);
+    show($('cWound'), kind !== 'depth'); show($('cSnapL'), kind !== 'depth'); show($('cSnapW'), kind !== 'depth'); show($('cSize'), kind !== 'depth');
+    $('cShoot').disabled = true;
+    camStatus('กำลังเปิดกล้อง… ถ้าระบบถาม ให้กด "อนุญาต"');
+    camDraw();
+    $('cClose').focus();
+    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } }).then(function (s) {
+      if (K !== me) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+      me.stream = s;
+      s.getVideoTracks()[0].addEventListener('ended', function () { if (K === me) camFailed('กล้องถูกปิด'); });
+      var v = $('cVideo');
+      v.srcObject = s;
+      var p = v.play(); if (p && p.catch) p.catch(function () { /* autoplay เริ่มเอง */ });
+      camLoop(me);
+    }).catch(function () { if (K === me) { camOff = true; camFailed('เปิดกล้องในแอปไม่ได้'); } });
+  }
+
+  function camFailed(why) {
+    $('cShoot').disabled = true; K.last = null; camDraw();
+    camStatus(why + ' กรุณาแตะ "ใช้กล้องของเครื่อง" แล้วถ่ายโดยวางไม้บรรทัดข้างแผล ระบบจะวัดจากรูปให้เหมือนเดิม');
+  }
+
+  function closeCamera() {
+    if (!K) return;
+    clearTimeout(K.timer);
+    if (K.stream) K.stream.getTracks().forEach(function (t) { t.stop(); });
+    K = null;
+    $('cVideo').srcObject = null;
+    show($('camModal'), false);
+  }
+
+  function camStatus(t, ok) { var n = $('cMsg'); if (n.textContent !== t) n.textContent = t; n.classList.toggle('ok', !!ok); }
+
+  // จัดภาพให้พอดีจอ (เห็นทั้งภาพ) และตั้งขนาดใหม่เมื่อหมุนมือถือ
+  function camLayout() {
+    var v = $('cVideo'), vw = v.videoWidth, vh = v.videoHeight, box = $('cView').getBoundingClientRect(), st = $('cStage');
+    if (vw && vh) {
+      var s = Math.min(1, CAM_BASE / Math.max(vw, vh)), W = Math.round(vw * s), H = Math.round(vh * s);
+      if (K.W !== W || K.H !== H) {
+        K.W = K.base.width = W; K.H = K.base.height = H; K.last = null; K.ruler.C = null;
+        K.k = CAM_WORK / Math.max(W, H); K.work.width = Math.round(W * K.k); K.work.height = Math.round(H * K.k);
+      }
+    }
+    var ar = K.W ? K.W / K.H : 3 / 4, w = Math.max(1, Math.min(box.width, box.height * ar)), h = w / ar, d = window.devicePixelRatio || 1, o = $('cOver');
+    st.style.width = w + 'px'; st.style.height = h + 'px';
+    if (o.width !== Math.round(w * d) || o.height !== Math.round(h * d)) { o.width = Math.round(w * d); o.height = Math.round(h * d); }
+    v.style.transform = 'scale(' + K.Z + ')';
+    return { w: w, h: h, d: d };
+  }
+
+  function camLoop(me) {
+    if (K !== me) return;
+    var t0 = Date.now(), v = $('cVideo'), busy = Object.keys(K.touch).length > 0;
+    if (v.videoWidth && !busy && !document.hidden) {   // หยุดอ่านระหว่างลาก ไม้บรรทัดจึงลื่นตามนิ้ว
+      camLayout();
+      $('cShoot').disabled = false;
+      K.base.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0, K.W, K.H);
+      var m = null;
+      try { m = camRead(); } catch (e) { /* เฟรมนี้อ่านไม่ได้ */ }
+      // ภาพสั่นชั่วครู่ยังใช้สเกลเดิมได้ไม่เกิน 0.8 วินาที
+      if (m) { K.last = m; K.lastAt = Date.now(); } else if (Date.now() - K.lastAt > 800) K.last = null;
+      camDraw(); camReport();
+    }
+    K.timer = setTimeout(function () { camLoop(me); }, Math.max(150, Date.now() - t0));
+  }
+
+  // อ่านไม้บรรทัดและขอบแผลจากภาพสด ด้วยตัวอ่านชุดเดียวกับหน้าวัดขนาด
+  function camRead() {
+    var W = K.W, H = K.H, d = K.base.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    var r = Ruler.findPrinted(d, W, H);
+    if (!r.ok && (r.reason === 'no-yellow' || r.reason === 'shape')) r = Ruler.find(d, W, H);
+    if (!r.ok) return null;
+    var raw = tiltRatio(r), m = { r: r, raw: raw, tilt: raw < 0.93 && raw >= 0.7 ? raw : 1 };
+    if (raw < 0.7 || K.kind === 'depth') return m;
+    var w = K.work.width, h = K.work.height, cx = K.work.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(K.base, 0, 0, w, h);
+    var F = Ruler.lab(cx.getImageData(0, 0, w, h).data, w * h), q;
+    try { q = AutoWound.find(F, w, h, hiddenMask(F, w, h, r, K.k), { x: w / 2, y: h / 2 }); } catch (e) { q = { ok: false }; }
+    if (!q.ok) return m;
+    m.pts = q.pts.map(function (p) { return { x: p.x / K.k, y: p.y / K.k }; });
+    m.ax = woundAxes(m.pts.map(function (p) { return planeIn(r, m.tilt, p); }));
+    m.cut = q.atBorder; m.covered = q.covered;
+    if (m.ax) { m.L = (m.ax.u1 - m.ax.u0) / r.pxPerCm; m.Wd = (m.ax.v1 - m.ax.v0) / r.pxPerCm; }
+    return m;
+  }
+
+  // ปลายสองด้านของแผลในพิกัดภาพ
+  function axisEnds(a, len, out) {
+    function P(u, v) { return out({ x: a.mx + a.ux * u + a.vx * v, y: a.my + a.uy * u + a.vy * v }); }
+    return len ? [P(a.u0, 0), P(a.u1, 0)] : [P(0, a.v0), P(0, a.v1)];
+  }
+
+  function camEnv() {
+    var s = camLayout(), f = (K.W ? s.w / K.W : 1) * K.Z, X = (K.W || s.w) / 2, Y = (K.H || s.h) / 2, m = K.last && K.last.raw >= 0.7 ? K.last : null;
+    return { W: s.w, H: s.h, d: s.d, m: m, bottom: 60,
+      cm: function (dx, dy) { return m ? cmAlong(m.r, m.tilt, dx, dy) * f : 0; },
+      toS: function (p) { return { x: (p.x - X) * f + s.w / 2, y: (p.y - Y) * f + s.h / 2 }; },
+      toI: function (p) { return { x: (p.x - s.w / 2) / f + X, y: (p.y - s.h / 2) / f + Y }; } };
+  }
+
+  function camDraw() {
+    var E = camEnv(), o = $('cOver').getContext('2d'), R = K.ruler, m = E.m, B = 26;
+    o.setTransform(E.d, 0, 0, E.d, 0, 0); o.clearRect(0, 0, E.W, E.H);
+    if (m && K.edge) {
+      o.fillStyle = 'rgba(255,255,255,.14)'; o.fillRect(0, 0, E.W, B); o.fillRect(0, B, B, E.H - B);
+      [[E.cm(1, 0), E.W, false], [E.cm(0, 1), E.H, true]].forEach(function (z) {
+        var k = z[0], step = k >= 20 ? 1 : k >= 9 ? 5 : 10, every = k >= 14 ? 1 : k >= 8 ? 2 : 5, i, p;
+        [['rgba(0,0,0,.85)', 1.4, 0.8], ['#fff', 0, 0]].forEach(function (y) {
+          o.fillStyle = y[0];
+          for (i = 0; (p = B + i * k / 10) < z[1]; i += step) { var w = (i % 10 ? 1 : 2) + y[1], n = (i % 10 ? (i % 5 ? 4 : 7) : 10) + y[2]; if (z[2]) o.fillRect(B - n, p - w / 2, n, w); else o.fillRect(p - w / 2, B - n, w, n); }
+        });
+        for (i = every; (p = B + i * k) < z[1] - 8; i += every) R.outline(o, String(i), z[2] ? 8 : p, z[2] ? p : 8, 12);
+      });
+    }
+    if (m && m.ax && K.wound) {
+      var S = m.pts.map(E.toS), out = function (p) { return E.toS(planeOut(m.r, m.tilt, p)); };
+      o.beginPath(); S.forEach(function (p, i) { if (i) o.lineTo(p.x, p.y); else o.moveTo(p.x, p.y); }); o.closePath();
+      o.setLineDash([5, 4]); o.lineWidth = 1.6; o.strokeStyle = '#fff'; o.stroke(); o.setLineDash([]);
+      [[true, '#67e8f9', 'ยาว ' + m.L.toFixed(1)], [false, '#fde047', 'กว้าง ' + m.Wd.toFixed(1)]].forEach(function (z) {
+        var e = axisEnds(m.ax, z[0], out), p = e[0], q = e[1], n = Math.hypot(q.x - p.x, q.y - p.y) || 1, ux = (q.x - p.x) / n, uy = (q.y - p.y) / n;
+        [['rgba(0,0,0,.65)', 5], [z[1], 2.2]].forEach(function (y) {
+          o.strokeStyle = y[0]; o.lineWidth = y[1]; o.beginPath(); o.moveTo(p.x, p.y); o.lineTo(q.x, q.y);
+          [p, q].forEach(function (t) { o.moveTo(t.x + uy * 7, t.y - ux * 7); o.lineTo(t.x - uy * 7, t.y + ux * 7); }); o.stroke();
+        });
+        if (!z[0] && q.y > p.y) { q = p; ux = -ux; uy = -uy; }
+        R.outline(o, z[2] + ' ซม.', Math.max(48, Math.min(E.W - 48, q.x + ux * 34)), Math.max(14, Math.min(E.H - 66, q.y + uy * 16)), 14, z[1]);
+      });
+    }
+    R.draw(o, E);
+    $('cAngle').value = R.degrees(); $('cAngleText').textContent = R.degrees() + '°'; $('cAngle').disabled = !R.on;
+    $('cSnapL').disabled = $('cSnapW').disabled = !(m && m.ax);
+    [['cRuler', R.on], ['cWound', K.wound], ['cEdge', K.edge]].forEach(function (z) { $(z[0]).setAttribute('aria-pressed', String(z[1])); $(z[0]).classList.toggle('on', z[1]); });
+    $('cZoomText').textContent = K.Z.toFixed(1) + '×'; $('cZoomOut').disabled = K.Z <= 1; $('cZoomIn').disabled = K.Z >= 4;
+  }
+
+  function camReport() {
+    var m = K.last, has = m && m.raw >= 0.7 && m.ax;
+    $('cSize').textContent = has ? 'ประมาณ ยาว ' + m.L.toFixed(1) + ' × กว้าง ' + m.Wd.toFixed(1) + ' ซม.' : 'ยาว – × กว้าง – ซม.';
+    if (!m) camStatus('ยังไม่มีสเกล: วางไม้บรรทัดจริงข้างแผล ให้เห็นขีดชัด');
+    else if (m.raw < 0.7) camStatus('กล้องเอียงมาก: ถือให้ตั้งฉากกับแผล');
+    else if (K.kind === 'depth') camStatus('สเกลพร้อม ถ่ายได้เลย', true);
+    else if (!has) camStatus('มีสเกลแล้ว แต่ยังหาขอบแผลไม่เจอ: เลื่อนแผลมากลางจอ');
+    else if (m.cut) camStatus('แผลหลุดขอบภาพ: ถอยกล้องให้เห็นแผลทั้งหมด');
+    else if (m.covered) camStatus('ไม้บรรทัดจริงทับแผล: ขยับออกมาข้างแผล');
+    else if (m.tilt < 1) camStatus('ชดเชยกล้องเอียงแล้ว ถือให้ตรงขึ้นจะแม่นกว่า');
+    else camStatus('สเกลพร้อม ถ่ายได้เลย', true);
+  }
+
+  function camZoom(z) { if (!K) return; K.Z = Math.max(1, Math.min(4, z)); camDraw(); }
+  function camSnap(len) {
+    var m = K && K.last; if (!m || !m.ax) return;
+    var E = camEnv(), e = axisEnds(m.ax, len, function (p) { return E.toS(planeOut(m.r, m.tilt, p)); });
+    K.ruler.on = true; camDraw(); K.ruler.snap(e[0], e[1]); camDraw();
+  }
+
+  function frameJpeg(src, w, h, max, q) {
+    var s = Math.min(1, max / Math.max(w, h)), cv = document.createElement('canvas');
+    cv.width = Math.round(w * s); cv.height = Math.round(h * s);
+    cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+    return cv.toDataURL('image/jpeg', q);
+  }
+  function camShoot() {
+    var v = $('cVideo');
+    if (!K || !v.videoWidth) return;
+    var c = K.c, kind = K.kind, w = v.videoWidth, h = v.videoHeight, still = document.createElement('canvas');
+    still.width = w; still.height = h; still.getContext('2d').drawImage(v, 0, 0, w, h);   // เฟรมเดียวกันทั้งรูปเต็มและรูปย่อ
+    (kind === 'depth' ? setDepthPhoto : setCardPhoto)(c, { full: frameJpeg(still, w, h, 1600, 0.9), thumb: frameJpeg(still, w, h, 200, 0.7) });
+    closeCamera();
+    openMeasure(c, kind);
+  }
+
+  function bindCamera() {
+    var st = $('cStage'), d0 = 0, z0 = 1;
+    function at(e) { var b = st.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; }
+    function span() { var t = Object.keys(K.touch).map(function (i) { return K.touch[i]; }); return t.length === 2 ? Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y) : 0; }
+    // หนึ่งนิ้ว: ย้ายหรือหมุนไม้บรรทัด  สองนิ้ว: ซูม
+    st.addEventListener('pointerdown', function (e) {
+      if (!K || e.target.closest('.c-zoom')) return;
+      var p = at(e); K.touch[e.pointerId] = p; d0 = span(); z0 = K.Z;
+      if (d0) { K.ruler.up(); return; }
+      if (K.ruler.down(p)) e.preventDefault();
+      try { st.setPointerCapture(e.pointerId); } catch (x) { /* ไม่รองรับ */ }
+    });
+    st.addEventListener('pointermove', function (e) {
+      if (!K || !K.touch[e.pointerId]) return;
+      var p = at(e); K.touch[e.pointerId] = p;
+      var d = span();
+      if (d && d0) camZoom(z0 * d / d0); else if (K.ruler.move(p)) camDraw();
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (n) { st.addEventListener(n, function (e) { d0 = 0; if (K) { delete K.touch[e.pointerId]; K.ruler.up(); } }); });
+    st.addEventListener('wheel', function (e) { if (K) { e.preventDefault(); camZoom(K.Z * Math.exp(-e.deltaY / 500)); } }, { passive: false });
+    $('cZoomIn').addEventListener('click', function () { if (K) camZoom(Math.round(K.Z * 2 + 1) / 2); });
+    $('cZoomOut').addEventListener('click', function () { if (K) camZoom(Math.round(K.Z * 2 - 1) / 2); });
+    $('cAngle').addEventListener('input', function () { if (K) { K.ruler.turn(Number(this.value)); camDraw(); } });
+    $('cRuler').addEventListener('click', function () { if (K) { K.ruler.on = !K.ruler.on; K.ruler.C = null; camDraw(); } });
+    $('cWound').addEventListener('click', function () { if (K) { K.wound = !K.wound; camDraw(); } });
+    $('cEdge').addEventListener('click', function () { if (K) { K.edge = !K.edge; camDraw(); } });
+    $('cSnapL').addEventListener('click', function () { camSnap(true); });
+    $('cSnapW').addEventListener('click', function () { camSnap(false); });
+    $('cShoot').addEventListener('click', camShoot);
+    $('cNative').addEventListener('click', function () { closeCamera(); $('aCamera').click(); });
+    $('cClose').addEventListener('click', closeCamera);
+    $('camModal').addEventListener('keydown', function (e) { if (e.key === 'Escape') closeCamera(); });
+    window.addEventListener('resize', function () { if (K) camDraw(); });
+    window.addEventListener('pagehide', closeCamera);
+  }
+
+
+  function start() { idle('ปิดกล้องแล้ว', true); openCamera(null, kind); }
+  bindCamera();
+  $('cClose').addEventListener('click', function () { window.close(); });
+  $('again').addEventListener('click', start);
+  $('aCamera').addEventListener('change', function () {
+    var f = this.files[0]; this.value = '';
+    if (!f) return;
+    Promise.all([compressImage(f, 1600, 0.85), compressImage(f, 200, 0.7)]).then(function (r) { photo = { full: r[0], thumb: r[1] }; openMeasure(); })
+      .catch(function (e) { idle(e.message, true); });
+  });
+  window.addEventListener('message', function (e) {
+    if (!window.opener || e.source !== window.opener || !trusted(e.origin) || !e.data) return;
+    if (e.data.nit === 'start' && !appOrigin) { appOrigin = e.origin; kind = e.data.kind === 'depth' ? 'depth' : 'size'; start(); }
+    if (e.data.nit === 'done' && e.origin === appOrigin && !done) { done = true; idle('ส่งรูปแล้ว กลับไปที่หน้าแอปได้เลย', false); window.close(); }
+  });
+  if (window.opener) { idle('กำลังเชื่อมกับแอป…', false); window.opener.postMessage({ nit: 'ready' }, '*'); }
+  else idle('กรุณาเปิดกล้องจากปุ่ม "ถ่ายรูป" ในแอปบันทึกแผล', false);
+})();
+</script>
+</body>
+</html>
