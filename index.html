@@ -55,7 +55,7 @@
 <script>
 (function () {
   'use strict';
-  // v1.1.4: หน้านี้ไม่เก็บและไม่อัปโหลดรูป ส่งกลับให้หน้าต่างแอปที่เปิดหน้านี้เท่านั้น
+  // v1.1.8: หน้านี้ไม่เก็บและไม่อัปโหลดรูป ส่งกลับให้หน้าต่างแอปที่เปิดหน้านี้เท่านั้น
   function $(id) { return document.getElementById(id); }
   function show(n, yes) { n.classList.toggle('hidden', !yes); }
   var state = {}, appOrigin = '', kind = 'size', photo = null, done = false;
@@ -252,6 +252,25 @@
       if (side / pxPerCm < 6 || side / pxPerCm > 100) return { ok: false, reason: 'range' };
       var tmin = Infinity, tmax = -Infinity;
       ts.forEach(function (t) { if (t < tmin) tmin = t; if (t > tmax) tmax = t; });
+      // v1.1.8: ยืนยันว่าเป็นไม้บรรทัดจริง (ผ้าปู รอยยับ และแสงสีฟ้าเคยถูกอ่านเป็นขีดไม้บรรทัด)
+      // 1) แถบหมึกยาวพอ  2) ขีดห่างเท่ากันตลอดแนว  3) มีกระดาษขาวต่อเนื่องข้างแนวขีด
+      if (smax - smin < side * 0.25) return { ok: false, reason: 'short' };
+      var even = 0;
+      for (var pp = period * 0.98; pp <= period * 1.02; pp += period * 0.0005) {
+        var re = 0, im = 0, all = 0;
+        for (i = 0; i < N; i++) { var ink = Math.min(h[i] + mean, mean * 4), th = 2 * Math.PI * i / pp; re += ink * Math.cos(th); im += ink * Math.sin(th); all += ink; }
+        even = Math.max(even, Math.hypot(re, im) / all);
+      }
+      if (even < 0.15) return { ok: false, reason: 'uneven' };
+      var pa = 0, pb = 0, nq = 0;
+      for (var sq = smin; sq <= smax; sq += period / 2) for (var e8 = 1; e8 <= 8; e8++) {
+        nq++;
+        [1, -1].forEach(function (sg) {
+          var o8 = sg * (tol * 1.5 + e8 * pxPerCm * 0.12), X = Math.round(mx + ux * sq + vx * o8), Y = Math.round(my + uy * sq + vy * o8);
+          if (X >= 0 && Y >= 0 && X < W && Y < H && white[Y * W + X]) { if (sg > 0) pa++; else pb++; }
+        });
+      }
+      if (Math.max(pa, pb) < nq * 0.75) return { ok: false, reason: 'paper' };
       return { ok: true, pxPerCm: pxPerCm, ticks: used, mx: mx, my: my, ux: ux, uy: uy, vx: vx, vy: vy,
         s0: smin, s1: smax, t0: tmin, t1: tmax, phase: smin + x0, period: period };
     }
@@ -552,7 +571,91 @@
       // เส้นขอบต้องคั่นระหว่างแผลกับผิวจริง ไม่ใช่เส้นที่เดา
       if (res.inside < 0.22) return { ok: false, reason: 'weak' };
       res.ok = true;
-      return res;
+      return core(F, hidden, W, H, res, focus) || res;
+    }
+
+    // v1.1.8: เส้นที่ได้อาจล้อมรอยแดง/ม่วงรอบแผลไว้ด้วย รอยแดงค่อยๆ จางเข้าหาผิว แต่แผลจริงมีขอบชัด
+    // ถ้าข้างในส่วนใหญ่เป็นรอยแดง และมีก้อนที่สีต่างจากรอยแดงโดยขอบชัดกว่าเส้นนอก ให้ใช้ขอบของก้อนนั้น
+    function core(F, hidden, W, H, outer, focus) {
+      var N = W * H, I0 = inside(outer.pts, W, H), I, A = [], B = [], Ls = [], i, k, n = 0, x, y;
+      for (i = 0; i < N; i++) if (I0[i] && !hidden[i]) { Ls.push(F[0][i]); A.push(F[1][i]); B.push(F[2][i]); n++; }
+      var h = [median(Ls), median(A), median(B)], hue = Math.atan2(h[2], h[1]) * 180 / Math.PI;
+      if (n < 100 || h[1] < 9 || hue > 50) return null;   // ข้างในเป็นเนื้อตาย ไม่ใช่รอยแดง
+      var a = sharp(F, hidden, W, H, outer.pts);
+      if (a > 8) return null;                              // เส้นนอกคมอยู่แล้ว = ขอบแผลจริง
+      // เผื่อพื้นที่รอบเส้นนอกเล็กน้อย เพราะแผลสีใกล้ผิวอาจถูกตัดออกจากเส้นนอก
+      var g0 = centroid(outer.pts);
+      I = inside(convexHull(outer.pts.map(function (p) { return { x: g0.x + (p.x - g0.x) * 1.3, y: g0.y + (p.y - g0.y) * 1.3 }; })), W, H);
+      var v = new Float32Array(N), m = new Uint8Array(N);
+      for (i = 0; i < N; i++) {
+        if (!I[i] || hidden[i]) continue;
+        var dL = F[0][i] - h[0], da = F[1][i] - h[1], db = F[2][i] - h[2], c = Math.hypot(F[1][i], F[2][i]);
+        // สว่าง/เหลือง/แดงสดกว่ารอยแดง หรือดำสนิท (เงาตามรอยพับผิวยังมีสีน้ำตาลแดง จึงไม่นับ)
+        var d = dL > -6 ? Math.hypot(Math.max(0, dL) * 0.55, da, db) : F[0][i] < h[0] * 0.7 && c < 7 ? 20 : 0;
+        v[i] = Math.max(0, Math.min(1.2, (d - 6) / 16));
+      }
+      v = boxBlur(v, W, H, 1);
+      for (i = 0; i < N; i++) m[i] = v[i] > 0.42 && I[i] && !hidden[i] ? 1 : 0;
+      // ส่วนที่ต่อเนื่องกับผิวนอกบริเวณ คือผิวปกติ ไม่ใช่แผล
+      var sk = [];
+      function drop(j) { if (m[j]) { m[j] = 0; v[j] = 0; sk.push(j); } }
+      for (i = 0; i < N; i++) if (I[i] && !(I[i - 1] && I[i + 1] && I[i - W] && I[i + W])) drop(i);
+      while (sk.length) { i = sk.pop(); drop(i - 1); drop(i + 1); drop(i - W); drop(i + W); }
+      var bl = blobs(m, v, hidden, W, H).filter(function (b) { return b.n >= Math.max(20, N * 0.0004); });
+      if (!bl.length) return null;
+      var M = bl[0], mg = Math.max(4, Math.sqrt(M.n) * 0.4), box = [M.x0 - mg, M.x1 + mg, M.y0 - mg, M.y1 + mg], C = { x: M.x, y: M.y }, q, none = new Uint8Array(N);
+      // จุดสีแดงคล้ำที่ก้นแผลซึ่งถูกล้อมไว้ นับเป็นแผล
+      var W2 = M.x1 - M.x0 + 3, H2 = M.y1 - M.y0 + 3, out = new Uint8Array(W2 * H2), st = [0]; out[0] = 1;
+      while (st.length) {
+        k = st.pop(); x = k % W2; y = (k - x) / W2;
+        [[x > 0, k - 1], [x < W2 - 1, k + 1], [y > 0, k - W2], [y < H2 - 1, k + W2]].forEach(function (z) {
+          if (!z[0] || out[z[1]]) return;
+          var u = z[1] % W2, w = (z[1] - u) / W2, X = u + M.x0 - 1, Y = w + M.y0 - 1;
+          if (X >= 0 && Y >= 0 && X < W && Y < H && m[Y * W + X]) return;
+          out[z[1]] = 1; st.push(z[1]);
+        });
+      }
+      for (k = 0; k < W2 * H2; k++) if (!out[k]) { x = k % W2; i = ((k - x) / W2 + M.y0 - 1) * W + x + M.x0 - 1; v[i] = Math.max(v[i], 0.7); }
+      for (k = 0; k < 4; k++) {
+        q = contour(F, v, none, hidden, W, H, C, box);
+        var g = centroid(q.pts);
+        if (Math.hypot(g.x - C.x, g.y - C.y) < 1) break;
+        C = g;
+      }
+      var b = sharp(F, hidden, W, H, q.pts);
+      if (q.area < N * 0.0006 || q.area > outer.area * 0.6 || b < 8.5 || b < a * 1.5) return null;
+      // ผู้ใช้แตะที่รอยแดงนอกแผล = ต้องการวัดทั้งบริเวณ
+      if (focus.s && !inside(q.pts, W, H)[Math.round(focus.y) * W + Math.round(focus.x)]) return null;
+      q.ok = true; q.halo = true;
+      return q;
+    }
+    function inside(pts, W, H) {
+      var o = new Uint8Array(W * H), n = pts.length;
+      for (var y = 0; y < H; y++) {
+        var xs = [];
+        for (var i = 0; i < n; i++) { var p = pts[i], q = pts[(i + 1) % n]; if (p.y <= y !== q.y <= y) xs.push(p.x + (y - p.y) * (q.x - p.x) / (q.y - p.y)); }
+        xs.sort(function (a, b) { return a - b; });
+        for (i = 0; i + 1 < xs.length; i += 2) for (var x = Math.max(0, Math.ceil(xs[i])); x <= xs[i + 1] && x < W; x++) o[y * W + x] = 1;
+      }
+      return o;
+    }
+    // ความชัดของขอบ: ค่ากลางของความต่างสีระหว่างข้างในกับข้างนอกเส้น ในระยะไม่กี่พิกเซล
+    function sharp(F, hidden, W, H, pts) {
+      var n = pts.length, o = [];
+      pts.forEach(function (p, i) {
+        var a = pts[(i + n - 3) % n], b = pts[(i + 3) % n], l = Math.hypot(b.x - a.x, b.y - a.y) || 1, ux = (b.y - a.y) / l, uy = -(b.x - a.x) / l, best = -1;
+        for (var s = -2; s <= 2; s++) {
+          var S = [0, 0, 0], T = [0, 0, 0], ok = true;
+          for (var k = 1; k <= 2; k++) [[S, s - k], [T, s + k]].forEach(function (z) {
+            var x = Math.round(p.x + ux * z[1]), y = Math.round(p.y + uy * z[1]), j = y * W + x;
+            if (x < 0 || y < 0 || x >= W || y >= H || hidden[j]) { ok = false; return; }
+            for (var c = 0; c < 3; c++) z[0][c] += F[c][j] / 2;
+          });
+          if (ok) best = Math.max(best, Math.sqrt(Math.pow(S[0] - T[0], 2) * 0.3 + Math.pow(S[1] - T[1], 2) + Math.pow(S[2] - T[2], 2)));
+        }
+        if (best >= 0) o.push(best);
+      });
+      return median(o);
     }
 
     function centroid(p) {
@@ -774,12 +877,14 @@
 
   // Apps Script ไม่ให้หน้าแอปเปิดกล้องเอง จึงเปิดหน้ากล้องแยก (camera/index.html บนเว็บอื่น) แล้วรับรูปกลับทาง postMessage
   // ถ้ายังไม่ได้ตั้งลิงก์หน้ากล้อง ใช้กล้องของเครื่อง
-  var camWin = null, camJob = null;
+  var camWin = null, camJob = null, camPageBad = false;
   function camPageUrl() { var u = String(state.settings.CameraPageUrl || ''); return /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:\/])/.test(u) ? u : ''; }
   function takePhoto(c, kind) {
     state.photoTarget = c; state.photoKind = kind;
+    // หน้ากล้องครั้งก่อนไม่เคยเชื่อมกลับมาที่แอป = ใช้กล้องของเครื่องแทนจนกว่าจะเปิดแอปใหม่
+    if (camJob && !camJob.ready) { camPageBad = true; closeCamWindow(); toast('เชื่อมกับหน้ากล้องไม่ได้ จึงใช้กล้องของเครื่องแทน', 'error'); }
     var url = camPageUrl();
-    if (url) {
+    if (url && !camPageBad) {
       closeCamWindow();
       camWin = window.open(url, '_blank');
       if (camWin) { camJob = { c: c, kind: kind, origin: new URL(url).origin }; return; }
@@ -793,7 +898,7 @@
   function onCamMessage(e) {
     if (!camWin || !camJob || e.source !== camWin || e.origin !== camJob.origin || !e.data) return;
     var d = e.data, j = camJob, jpeg = /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/;
-    if (d.nit === 'ready') camWin.postMessage({ nit: 'start', kind: j.kind }, j.origin);
+    if (d.nit === 'ready') { j.ready = true; camWin.postMessage({ nit: 'start', kind: j.kind }, j.origin); }
     if (d.nit !== 'photo') return;
     var ok = state.token && cards.indexOf(j.c) >= 0 && typeof d.full === 'string' && typeof d.thumb === 'string' && d.full.length < 8e6 && d.thumb.length < 2e5 && jpeg.test(d.full) && jpeg.test(d.thumb);
     camWin.postMessage({ nit: 'done' }, j.origin);
