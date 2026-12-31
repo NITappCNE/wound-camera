@@ -23,7 +23,8 @@
     #camModal .c-panel { padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; width: 100%; max-width: 640px; margin: 0 auto; }
     #camModal #cMsg { font-size: 14px; line-height: 1.4; color: #fde68a; } #camModal #cMsg.ok { color: #86efac; }
     #camModal #cSize { font-weight: 700; font-size: 16px; }
-    #camModal .c-turn { display: grid; grid-template-columns: auto 1fr 48px; gap: 8px; align-items: center; margin: 0; font-size: 14px; color: #fff; }
+    #camModal .c-turn { display: grid; grid-template-columns: 92px 1fr 62px; gap: 8px; align-items: center; margin: 0; font-size: 14px; color: #fff; }
+    #camModal .c-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } #camModal .c-two .c-turn { grid-template-columns: auto minmax(0, 1fr) 46px; gap: 6px; }
     #camModal .c-turn input { width: 100%; padding: 0; } #camModal .c-turn output { text-align: right; }
     #camModal .c-row { display: flex; gap: 6px; } #camModal .c-row button { flex: 1; min-height: 44px; padding: 6px 4px; font-size: 14px; line-height: 1.25; }
     #camModal .c-row .ghost { color: #fff; border-color: #64748b; background: transparent; } #camModal .c-row .ghost.on { background: #075985; border-color: #38bdf8; }
@@ -45,9 +46,12 @@
   <div class="c-panel">
     <div id="cMsg" role="status"></div>
     <div id="cSize"></div>
-    <label class="c-turn"><span>หมุนไม้บรรทัด</span><input id="cAngle" type="range" min="-180" max="180" value="0"><output id="cAngleText">0°</output></label>
+    <label class="c-turn"><span>ห่างจากแผล</span><input id="cDist" type="range" min="15" max="20" step="0.5" value="17.5"><output id="cDistText">17.5 ซม.</output></label>
+    <div class="c-two"><label class="c-turn"><span>หมุน</span><input id="cAngle" type="range" min="-180" max="180" value="0" aria-label="หมุนไม้บรรทัด"><output id="cAngleText">0°</output></label>
+      <label class="c-turn"><span>ยาว</span><input id="cLen" type="range" min="5" max="30" step="1" value="30" aria-label="ความยาวไม้บรรทัด (ซม.)"><output id="cLenText">30 ซม.</output></label></div>
     <div class="c-row"><button type="button" class="ghost" id="cSnapL">วางตามแนวยาว</button><button type="button" class="ghost" id="cSnapW">วางตามแนวกว้าง</button></div>
-    <div class="c-row"><button type="button" class="ghost" id="cRuler">ไม้บรรทัด</button><button type="button" class="ghost" id="cWound">เส้นบนแผล</button><button type="button" class="ghost" id="cEdge">สเกลขอบจอ</button></div>
+    <div class="c-row"><button type="button" class="ghost" id="cRuler">ไม้บรรทัด</button><button type="button" class="ghost" id="cWound">เส้นบนแผล</button><button type="button" class="ghost" id="cEdge">สเกลขอบจอ</button><button type="button" class="ghost" id="cLevel" title="วางมือถือขนานกับผิว แล้วแตะปุ่มนี้ จากนั้นยกขึ้นถ่าย">จำมุมผิว</button></div>
+    <div class="c-row hidden" id="cCalRow"><button type="button" class="ghost" id="cCal">ตั้งค่ากล้องเครื่องนี้ด้วยไม้บรรทัด</button></div>
     <div class="c-row"><button type="button" class="ghost" id="cClose">ปิด</button><button type="button" id="cShoot" disabled>ถ่ายรูป</button><button type="button" class="ghost" id="cNative">ใช้กล้องของเครื่อง</button></div>
   </div>
 </div>
@@ -55,7 +59,7 @@
 <script>
 (function () {
   'use strict';
-  // v1.1.8: หน้านี้ไม่เก็บและไม่อัปโหลดรูป ส่งกลับให้หน้าต่างแอปที่เปิดหน้านี้เท่านั้น
+  // v1.1.10: หน้านี้ไม่เก็บและไม่อัปโหลดรูป ส่งกลับให้หน้าต่างแอปที่เปิดหน้านี้เท่านั้น
   function $(id) { return document.getElementById(id); }
   function show(n, yes) { n.classList.toggle('hidden', !yes); }
   var state = {}, appOrigin = '', kind = 'size', photo = null, done = false;
@@ -68,7 +72,7 @@
   function setDepthPhoto(c, p) { photo = p; }
   function openMeasure() {
     idle('กำลังส่งรูปกลับไปที่แอป…', false);
-    window.opener.postMessage({ nit: 'photo', full: photo.full, thumb: photo.thumb }, appOrigin);
+    window.opener.postMessage({ nit: 'photo', full: photo.full, thumb: photo.thumb, est: photo.est || null }, appOrigin);
     photo = null;
   }
   var RULER_TICK_CM = 0.5;
@@ -790,9 +794,9 @@
 
   // ------------------------------------------------------------------ ไม้บรรทัดโปร่งแสงบนจอ (v1.1.3)
   // ใช้ร่วมกันในหน้ากล้องและหน้าวัดขนาด ความยาว 1 ซม. มาจากไม้บรรทัดจริงในภาพเสมอ ถ้ายังไม่มีสเกลจะไม่แสดงเลข
-  // ยาว 10 ซม. (ยืดได้ถึง 30 ซม. ตามขนาดแผลเมื่อกดวางตามแนว)  C = จุดกึ่งกลางบนขอบขีด (พิกัดภาพ จึงอยู่ติดที่เดิมเมื่อซูม)  A = มุมบนจอ  env = ขนาดจอ + ตัวแปลงพิกัด หน่วย css px
+  // v1.1.10: ยาว 30 ซม. ผู้ใช้ปรับได้ 5–30 ซม. ถ้ายาวเกินจอ เลข 0 เริ่มที่ขอบซ้าย  C = จุดกึ่งกลางบนขอบขีด (พิกัดภาพ จึงอยู่ติดที่เดิมเมื่อซูม)  A = มุมบนจอ  env = ขนาดจอ + ตัวแปลงพิกัด หน่วย css px
   function makeRuler() {
-    var R = { on: true, C: null, A: 0, len: 10 }, g = null, E = null, grab = null, lastK = 24;
+    var R = { on: true, C: null, A: 0, len: 30 }, auto = null, pin = {}, g = null, E = null, grab = null, lastK = 24;
     function cm(a) { return E.cm(Math.cos(a), Math.sin(a)) || lastK; }
     R.outline = function (ctx, s, x, y, size, color) {
       ctx.font = '700 ' + size + 'px Arial, Tahoma, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -802,9 +806,13 @@
     R.draw = function (ctx, env) {
       E = env; g = null;
       if (!R.on) return;
-      if (!R.C) R.C = E.toI({ x: E.W / 2, y: E.H * 0.62 });
+      // ยังไม่มีใครย้าย: จัดตำแหน่งใหม่ทุกครั้ง เพราะสเกลอาจเพิ่งอ่านได้
+      if (!R.C || R.C === auto) R.C = auto = E.toI({ x: Math.abs(R.A) < 0.05 ? Math.max(E.W / 2, 24 + R.len / 2 * cm(R.A)) : E.W / 2, y: E.H * 0.62 });
+      // ความยาวหรือสเกลเปลี่ยน (ปรับเอง หรือกล้องขยับ): เลข 0 อยู่ที่เดิม
+      else if (R.C === pin.C && R.A === pin.A) { var q = E.toS(pin.zero), l = R.len / 2 * cm(R.A); R.C = E.toI({ x: q.x + Math.cos(R.A) * l, y: q.y + Math.sin(R.A) * l }); }
       var dx = Math.cos(R.A), dy = Math.sin(R.A), has = E.cm(dx, dy) > 0, k = cm(R.A), c = E.toS(R.C), half = R.len / 2 * k, wd = 27, i, s, h = null;
       if (has) lastK = k;
+      pin = { C: R.C, A: R.A, zero: E.toI({ x: c.x - dx * half, y: c.y - dy * half }) };
       // ปุ่มหมุนอยู่ที่ปลายไม้บรรทัด หรือจุดสุดท้ายที่ยังเห็นบนจอ
       for (s = half + 22; s > -half; s -= 4) {
         var X = c.x + dx * s - dy * wd / 2, Y = c.y + dy * s + dx * wd / 2;
@@ -817,7 +825,7 @@
       ctx.lineWidth = 1; ctx.strokeStyle = '#fff'; ctx.strokeRect(-half - 6, 0, 2 * half + 12, wd);
       if (has) {
         // ขีดละเอียดขึ้นเมื่อซูมเข้า และเว้นเลขห่างขึ้นเมื่อถอยออก
-        var step = k >= 20 ? 1 : k >= 9 ? 5 : 10, every = k >= 14 ? 1 : k >= 8 ? 2 : 5, flip = Math.abs(R.A) > Math.PI / 2 + 0.01;
+        var step = k >= 20 ? 1 : k >= 9 ? 5 : 10, every = k >= (R.len > 10 ? 19 : 14) ? 1 : k >= 8 ? 2 : 5, flip = Math.abs(R.A) > Math.PI / 2 + 0.01;
         [['rgba(0,0,0,.9)', 1.4, 0.8], ['#fff', 0, 0]].forEach(function (z) {
           ctx.fillStyle = z[0];
           for (i = 0; i <= R.len * 10; i += step) { var w = (i % 10 ? 1 : 2) + z[1]; ctx.fillRect(-half + i * k / 10 - w / 2, 0, w, (i % 10 ? (i % 5 ? 4.5 : 7) : 11) + z[2]); }
@@ -839,6 +847,7 @@
       R.C = E.toI({ x: p.x - Math.cos(R.A) * s, y: p.y - Math.sin(R.A) * s });
     }
     R.turn = function (deg) { if (g) rotate(deg * Math.PI / 180, pivot()); };
+    R.resize = function (n) { if (n >= 5 && n <= 30) R.len = n; };
     R.degrees = function () { return Math.round(R.A * 180 / Math.PI); };
     R.down = function (p) {
       grab = null;
@@ -860,7 +869,7 @@
       if (!E) return;
       if (q.x < p.x) { var z = p; p = q; q = z; }
       R.A = Math.atan2(q.y - p.y, q.x - p.x);
-      R.len = Math.max(10, Math.min(30, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / cm(R.A) / 5) * 5));
+      R.len = Math.max(R.len, Math.min(30, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / cm(R.A) / 5) * 5));
       var h = R.len / 2 * cm(R.A);
       R.C = E.toI({ x: p.x + Math.cos(R.A) * h, y: p.y + Math.sin(R.A) * h });
     };
@@ -874,6 +883,54 @@
   // ------------------------------------------------------------------ กล้องในแอป (v1.1.3)
   // ภาพสดแสดงด้วย <video> สเกลวาดทับบน canvas รูปที่บันทึกเป็นภาพเต็มไม่ซูม และวัดใหม่จากรูปนั้นอีกครั้งในหน้าวัดขนาด
   var K = null, camOff = false, CAM_BASE = 1000, CAM_WORK = 320;
+
+  // v1.1.9: วัดโดยไม่มีไม้บรรทัด — ขนาดจริง = ขนาดในภาพ × ระยะถ่าย ÷ ความยาวโฟกัส
+  // f = ความยาวโฟกัสเทียบกับด้านยาวของภาพ (กล้องหลักของมือถือทั่วไป 26 มม. ≈ 0.75) ตั้งค่าให้ตรงกับเครื่องได้ครั้งเดียวด้วยไม้บรรทัด
+  var LENS_DEFAULT = 0.75, DIST_DEFAULT = 17.5, lens = { f: LENS_DEFAULT, d: DIST_DEFAULT, cal: false, len: 30 };
+  try { var oldLens = JSON.parse(localStorage.getItem('nitLens') || 'null'); if (cleanEst(oldLens)) lens = { f: oldLens.f, d: Math.max(15, Math.min(20, oldLens.d)), cal: oldLens.cal === true, len: oldLens.len >= 5 && oldLens.len <= 30 ? Math.round(oldLens.len) : 30 }; } catch (e) { /* ใช้ค่าตั้งต้น */ }
+  function saveLens() { try { localStorage.setItem('nitLens', JSON.stringify(lens)); } catch (e) { /* จำไม่ได้ ใช้เฉพาะครั้งนี้ */ } }
+  // รับเฉพาะค่าที่เป็นไปได้ (ค่ามาจากหน้ากล้องอีกหน้าต่างหนึ่ง)
+  function cleanEst(e) {
+    if (!e || typeof e.f !== 'number' || typeof e.d !== 'number' || !(e.f >= 0.5 && e.f <= 1.1) || !(e.d >= 10 && e.d <= 40)) return null;
+    return { f: e.f, d: e.d, cal: e.cal === true, tilt: typeof e.tilt === 'number' && e.tilt >= 0 && e.tilt <= 180 ? e.tilt : null };
+  }
+  function estPxPerCm(W, H, e) { return Math.max(W, H) * e.f / e.d; }
+  // แทนไม้บรรทัดจริงในการคำนวณ: แกนตรงกับภาพ ไม่มีการเอียง
+  function estRuler(W, H) { return { ok: true, est: true, pxPerCm: estPxPerCm(W, H, lens), mx: W / 2, my: H / 2, ux: 1, uy: 0, vx: 0, vy: 1 }; }
+
+  // มุมกล้องเทียบกับผิว: จำทิศแรงโน้มถ่วงตอนถือมือถือขนานกับผิว แล้วเทียบกับตอนถ่าย (ไม่รวมการหมุนรอบแนวดิ่ง ซึ่งเซนเซอร์นี้บอกไม่ได้)
+  var level = { on: false, now: null, ref: null, want: false };
+  function gravityOf(beta, gamma) { var b = beta * Math.PI / 180, g = gamma * Math.PI / 180; return [-Math.cos(b) * Math.sin(g), Math.sin(b), Math.cos(b) * Math.cos(g)]; }
+  function angleBetween(a, b) { return Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180 / Math.PI; }
+  function camTilt() { return level.ref && level.now ? angleBetween(level.ref, level.now) : null; }
+  function onOrient(e) {
+    if (typeof e.beta !== 'number' || typeof e.gamma !== 'number') return;
+    level.now = gravityOf(e.beta, e.gamma);
+    if (level.want) { level.want = false; level.ref = level.now; camNote('จำมุมผิวแล้ว ✓ ยกกล้องขึ้นให้ห่าง ' + lens.d + ' ซม. โดยรักษามุมเดิม'); }
+  }
+  function camNote(t) { if (K) { K.note = t; K.noteAt = Date.now(); camReport(); } }
+  function levelNote(t) { level.want = false; camNote(t); }
+  function camLevel() {
+    if (!K) return;
+    var D = window.DeviceOrientationEvent;
+    if (!D) { levelNote('เครื่องนี้ไม่มีตัววัดมุม ให้ถือกล้องขนานกับผิวด้วยสายตา'); return; }
+    function begin() {
+      if (!level.on) { level.on = true; window.addEventListener('deviceorientation', onOrient); }
+      level.want = true;
+      setTimeout(function () { if (level.want) levelNote('อ่านมุมไม่ได้ ให้ถือกล้องขนานกับผิวด้วยสายตา'); }, 1500);
+    }
+    if (D.requestPermission) D.requestPermission().then(function (r) { if (r === 'granted') begin(); else levelNote('ยังไม่ได้อนุญาตให้อ่านมุม ให้ถือกล้องขนานกับผิวด้วยสายตา'); }).catch(function () { levelNote('อ่านมุมไม่ได้ ให้ถือกล้องขนานกับผิวด้วยสายตา'); });
+    else begin();
+  }
+  function levelStop() { if (level.on) window.removeEventListener('deviceorientation', onOrient); level = { on: false, now: null, ref: null, want: false }; }
+  // ถือห่างจากไม้บรรทัดตามระยะบนแถบเลื่อน แล้วคำนวณ f ของกล้องเครื่องนี้
+  function camCalibrate() {
+    var m = K && K.last; if (!m || m.r.est) return;
+    var f = m.r.pxPerCm * lens.d / Math.max(K.W, K.H);
+    if (!(f >= 0.5 && f <= 1.1) || m.raw < 0.93) { camNote('ตั้งค่าไม่ได้: ถือกล้องขนานกับไม้บรรทัด ห่าง ' + lens.d + ' ซม. แล้วลองใหม่'); return; }
+    lens.f = f; lens.cal = true; saveLens();
+    camNote('ตั้งค่ากล้องเครื่องนี้ที่ระยะ ' + lens.d + ' ซม. แล้ว ✓');
+  }
 
   // Apps Script ไม่ให้หน้าแอปเปิดกล้องเอง จึงเปิดหน้ากล้องแยก (camera/index.html บนเว็บอื่น) แล้วรับรูปกลับทาง postMessage
   // ถ้ายังไม่ได้ตั้งลิงก์หน้ากล้อง ใช้กล้องของเครื่อง
@@ -904,7 +961,7 @@
     camWin.postMessage({ nit: 'done' }, j.origin);
     camWin = null; camJob = null;
     if (!ok) { toast('รับรูปจากหน้ากล้องไม่สำเร็จ กรุณาถ่ายใหม่', 'error'); return; }
-    (j.kind === 'depth' ? setDepthPhoto : setCardPhoto)(j.c, { full: d.full, thumb: d.thumb });
+    (j.kind === 'depth' ? setDepthPhoto : setCardPhoto)(j.c, { full: d.full, thumb: d.thumb, est: cleanEst(d.est) });
     openMeasure(j.c, j.kind);
   }
 
@@ -915,6 +972,7 @@
     show($('camModal'), true);
     show($('cWound'), kind !== 'depth'); show($('cSnapL'), kind !== 'depth'); show($('cSnapW'), kind !== 'depth'); show($('cSize'), kind !== 'depth');
     $('cShoot').disabled = true;
+    K.note = ''; K.ruler.len = lens.len;
     camStatus('กำลังเปิดกล้อง… ถ้าระบบถาม ให้กด "อนุญาต"');
     camDraw();
     $('cClose').focus();
@@ -931,13 +989,14 @@
 
   function camFailed(why) {
     $('cShoot').disabled = true; K.last = null; camDraw();
-    camStatus(why + ' กรุณาแตะ "ใช้กล้องของเครื่อง" แล้วถ่ายโดยวางไม้บรรทัดข้างแผล ระบบจะวัดจากรูปให้เหมือนเดิม');
+    camStatus(why + ' กรุณาแตะ "ใช้กล้องของเครื่อง" แล้วถ่ายห่างจากแผล 15–20 ซม. ระบบจะวัดจากรูปให้เหมือนเดิม');
   }
 
   function closeCamera() {
     if (!K) return;
     clearTimeout(K.timer);
     if (K.stream) K.stream.getTracks().forEach(function (t) { t.stop(); });
+    levelStop();
     K = null;
     $('cVideo').srcObject = null;
     show($('camModal'), false);
@@ -972,6 +1031,8 @@
       var m = null;
       try { m = camRead(); } catch (e) { /* เฟรมนี้อ่านไม่ได้ */ }
       // ภาพสั่นชั่วครู่ยังใช้สเกลเดิมได้ไม่เกิน 0.8 วินาที
+      // ไม้บรรทัดหลุดไปชั่วครู่ ยังไม่สลับไปใช้ค่าจากระยะถ่าย ตัวเลขจึงไม่กระโดด
+      if (m && m.r.est && K.last && !K.last.r.est && Date.now() - K.lastAt <= 800) m = null;
       if (m) { K.last = m; K.lastAt = Date.now(); } else if (Date.now() - K.lastAt > 800) K.last = null;
       camDraw(); camReport();
     }
@@ -983,13 +1044,13 @@
     var W = K.W, H = K.H, d = K.base.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
     var r = Ruler.findPrinted(d, W, H);
     if (!r.ok && (r.reason === 'no-yellow' || r.reason === 'shape')) r = Ruler.find(d, W, H);
-    if (!r.ok) return null;
+    if (!r.ok) r = estRuler(W, H);
     var raw = tiltRatio(r), m = { r: r, raw: raw, tilt: raw < 0.93 && raw >= 0.7 ? raw : 1 };
     if (raw < 0.7 || K.kind === 'depth') return m;
     var w = K.work.width, h = K.work.height, cx = K.work.getContext('2d', { willReadFrequently: true });
     cx.drawImage(K.base, 0, 0, w, h);
     var F = Ruler.lab(cx.getImageData(0, 0, w, h).data, w * h), q;
-    try { q = AutoWound.find(F, w, h, hiddenMask(F, w, h, r, K.k), { x: w / 2, y: h / 2 }); } catch (e) { q = { ok: false }; }
+    try { q = AutoWound.find(F, w, h, hiddenMask(F, w, h, r.est ? null : r, K.k), { x: w / 2, y: h / 2 }); } catch (e) { q = { ok: false }; }
     if (!q.ok) return m;
     m.pts = q.pts.map(function (p) { return { x: p.x / K.k, y: p.y / K.k }; });
     m.ax = woundAxes(m.pts.map(function (p) { return planeIn(r, m.tilt, p); }));
@@ -1040,8 +1101,12 @@
         R.outline(o, z[2] + ' ซม.', Math.max(48, Math.min(E.W - 48, q.x + ux * 34)), Math.max(14, Math.min(E.H - 66, q.y + uy * 16)), 14, z[1]);
       });
     }
+    var tl = camTilt();
+    if (tl !== null) R.outline(o, 'มุมเอียง ' + Math.round(tl) + '°' + (tl <= 10 ? ' ✓' : ' ปรับให้ขนานกับผิว'), E.W / 2, K.edge ? 42 : 18, 15, tl <= 10 ? '#86efac' : '#fca5a5');
     R.draw(o, E);
-    $('cAngle').value = R.degrees(); $('cAngleText').textContent = R.degrees() + '°'; $('cAngle').disabled = !R.on;
+    $('cDist').value = lens.d; $('cDistText').textContent = lens.d + ' ซม.';
+    show($('cCalRow'), !!(m && !m.r.est)); $('cLevel').classList.toggle('on', tl !== null);
+    $('cAngle').value = R.degrees(); $('cAngleText').textContent = R.degrees() + '°'; $('cAngle').disabled = $('cLen').disabled = !R.on; $('cLen').value = R.len; $('cLenText').textContent = R.len + ' ซม.';
     $('cSnapL').disabled = $('cSnapW').disabled = !(m && m.ax);
     [['cRuler', R.on], ['cWound', K.wound], ['cEdge', K.edge]].forEach(function (z) { $(z[0]).setAttribute('aria-pressed', String(z[1])); $(z[0]).classList.toggle('on', z[1]); });
     $('cZoomText').textContent = K.Z.toFixed(1) + '×'; $('cZoomOut').disabled = K.Z <= 1; $('cZoomIn').disabled = K.Z >= 4;
@@ -1050,14 +1115,19 @@
   function camReport() {
     var m = K.last, has = m && m.raw >= 0.7 && m.ax;
     $('cSize').textContent = has ? 'ประมาณ ยาว ' + m.L.toFixed(1) + ' × กว้าง ' + m.Wd.toFixed(1) + ' ซม.' : 'ยาว – × กว้าง – ซม.';
-    if (!m) camStatus('ยังไม่มีสเกล: วางไม้บรรทัดจริงข้างแผล ให้เห็นขีดชัด');
+    var tl = camTilt();
+    if (K.note && Date.now() - K.noteAt < 5000) camStatus(K.note, /✓/.test(K.note));
+    else if (!m) camStatus('กำลังอ่านภาพ…');
+    else if (m.r.est && tl !== null && tl > 10) camStatus('กล้องเอียงจากผิว ' + Math.round(tl) + '°: ปรับให้ขนานกับผิวก่อนถ่าย');
+    else if (m.r.est && (has || K.kind === 'depth')) camStatus('ไม่ใช้ไม้บรรทัด: ถือห่าง ' + lens.d + ' ซม. ขนานกับผิว แล้วถ่ายได้เลย' + (lens.cal ? '' : ' (ค่าประมาณ)'), true);
+    else if (m.r.est) camStatus('ถือห่าง ' + lens.d + ' ซม. ขนานกับผิว เลื่อนแผลมากลางจอ');
     else if (m.raw < 0.7) camStatus('กล้องเอียงมาก: ถือให้ตั้งฉากกับแผล');
     else if (K.kind === 'depth') camStatus('สเกลพร้อม ถ่ายได้เลย', true);
     else if (!has) camStatus('มีสเกลแล้ว แต่ยังหาขอบแผลไม่เจอ: เลื่อนแผลมากลางจอ');
     else if (m.cut) camStatus('แผลหลุดขอบภาพ: ถอยกล้องให้เห็นแผลทั้งหมด');
     else if (m.covered) camStatus('ไม้บรรทัดจริงทับแผล: ขยับออกมาข้างแผล');
     else if (m.tilt < 1) camStatus('ชดเชยกล้องเอียงแล้ว ถือให้ตรงขึ้นจะแม่นกว่า');
-    else camStatus('สเกลพร้อม ถ่ายได้เลย', true);
+    else camStatus('สเกลพร้อม ถ่ายได้เลย · กล้องห่างประมาณ ' + Math.round(lens.f * Math.max(K.W, K.H) / m.r.pxPerCm) + ' ซม.', true);
   }
 
   function camZoom(z) { if (!K) return; K.Z = Math.max(1, Math.min(4, z)); camDraw(); }
@@ -1078,7 +1148,7 @@
     if (!K || !v.videoWidth) return;
     var c = K.c, kind = K.kind, w = v.videoWidth, h = v.videoHeight, still = document.createElement('canvas');
     still.width = w; still.height = h; still.getContext('2d').drawImage(v, 0, 0, w, h);   // เฟรมเดียวกันทั้งรูปเต็มและรูปย่อ
-    (kind === 'depth' ? setDepthPhoto : setCardPhoto)(c, { full: frameJpeg(still, w, h, 1600, 0.9), thumb: frameJpeg(still, w, h, 200, 0.7) });
+    (kind === 'depth' ? setDepthPhoto : setCardPhoto)(c, { full: frameJpeg(still, w, h, 1600, 0.9), thumb: frameJpeg(still, w, h, 200, 0.7), est: { f: lens.f, d: lens.d, cal: lens.cal, tilt: camTilt() } });
     closeCamera();
     openMeasure(c, kind);
   }
@@ -1106,6 +1176,10 @@
     $('cZoomIn').addEventListener('click', function () { if (K) camZoom(Math.round(K.Z * 2 + 1) / 2); });
     $('cZoomOut').addEventListener('click', function () { if (K) camZoom(Math.round(K.Z * 2 - 1) / 2); });
     $('cAngle').addEventListener('input', function () { if (K) { K.ruler.turn(Number(this.value)); camDraw(); } });
+    $('cDist').addEventListener('input', function () { if (K) { lens.d = Number(this.value); saveLens(); K.note = ''; K.last = null; camDraw(); camReport(); } });
+    $('cLen').addEventListener('input', function () { if (K) { K.ruler.resize(Number(this.value)); lens.len = K.ruler.len; saveLens(); camDraw(); } });
+    $('cLevel').addEventListener('click', camLevel);
+    $('cCal').addEventListener('click', camCalibrate);
     $('cRuler').addEventListener('click', function () { if (K) { K.ruler.on = !K.ruler.on; K.ruler.C = null; camDraw(); } });
     $('cWound').addEventListener('click', function () { if (K) { K.wound = !K.wound; camDraw(); } });
     $('cEdge').addEventListener('click', function () { if (K) { K.edge = !K.edge; camDraw(); } });
